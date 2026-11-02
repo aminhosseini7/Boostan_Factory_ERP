@@ -183,7 +183,36 @@ async function customers(req: Request, path: string, method: string, user: AppUs
     if (!customer) return fail('مشتری پیدا نشد', 404)
     const {data:discountRows,error:discountError}=await db.from('settlement_discounts').select('id,amount,note,created_at,payment_id').eq('customer_id',statementId).order('created_at',{ascending:false})
     if(discountError)throw discountError
-    return json({discounts:(discountRows||[]).map(x=>({id:x.id,amount:n(x.amount),note:x.note,createdAt:x.created_at,paymentId:x.payment_id})),discountTotal:n(bal?.discounts_total), customer: mapCustomer(customer), sales: (sales || []).map(x => ({ id: x.id, totalAmount: n(x.total_amount), netTotal: n(x.net_total), returnedAmount: n(x.returned_amount), paymentType: x.payment_type, paymentAmount: n(x.payment_amount), status: x.status, soldAt: x.sold_at })), payments: (pays || []).map(x => ({ id: x.id, saleId: x.sale_id, amount: n(x.amount), paymentMethod: x.payment_method, paidAt: x.paid_at, note: x.note })), balance: n(bal?.balance) })
+    // Enrich ONLY the manager customer statement response. Never modify accounting records.
+    // Query in ID batches and page results to avoid Supabase's default 1000-row cap.
+    const statementSaleIds=(sales||[]).map((sale:any)=>String(sale.id)).filter(Boolean)
+    const statementItemsBySale=new Map<string,Map<string,{productId:string,productCode:string|null,quantity:number}>>()
+    for(let batchStart=0;batchStart<statementSaleIds.length;batchStart+=75){
+      const saleBatch=statementSaleIds.slice(batchStart,batchStart+75)
+      let rowStart=0
+      while(true){
+        const {data:lineRows,error:lineError}=await db.from('sale_items')
+          .select('id,sale_id,product_id,quantity,products(code)')
+          .in('sale_id',saleBatch)
+          .order('id',{ascending:true})
+          .range(rowStart,rowStart+499)
+        if(lineError)throw lineError
+        for(const line of lineRows||[]){
+          const saleId=String(line.sale_id),productId=String(line.product_id)
+          let byProduct=statementItemsBySale.get(saleId)
+          if(!byProduct){byProduct=new Map();statementItemsBySale.set(saleId,byProduct)}
+          const embeddedProduct=(line as any).products
+          const product=Array.isArray(embeddedProduct)?embeddedProduct[0]:embeddedProduct
+          const code=String(product?.code||'').trim()||null
+          const existing=byProduct.get(productId)
+          if(existing){existing.quantity+=n(line.quantity);if(!existing.productCode)existing.productCode=code}
+          else byProduct.set(productId,{productId,productCode:code,quantity:n(line.quantity)})
+        }
+        if((lineRows||[]).length<500)break
+        rowStart+=500
+      }
+    }
+    return json({discounts:(discountRows||[]).map(x=>({id:x.id,amount:n(x.amount),note:x.note,createdAt:x.created_at,paymentId:x.payment_id})),discountTotal:n(bal?.discounts_total), customer: mapCustomer(customer), sales: (sales || []).map(x => ({ id: x.id, totalAmount: n(x.total_amount), netTotal: n(x.net_total), returnedAmount: n(x.returned_amount), paymentType: x.payment_type, paymentAmount: n(x.payment_amount), status: x.status, soldAt: x.sold_at, items: [...(statementItemsBySale.get(String(x.id))?.values()||[])].sort((a,b)=>(a.productCode||'').localeCompare(b.productCode||'','fa')) })), payments: (pays || []).map(x => ({ id: x.id, saleId: x.sale_id, amount: n(x.amount), paymentMethod: x.payment_method, paidAt: x.paid_at, note: x.note })), balance: n(bal?.balance) })
   }
   if (method === 'GET' && id) {
     const { data, error } = await db.from('customers').select('*').eq('id', id).maybeSingle(); if (error) throw error
@@ -437,15 +466,38 @@ async function operations(req: Request, path: string, method: string, user: AppU
     return json(data,201)
   }
   if (method === 'GET' && path === '/expenses') {
+    manager(user)
     const {data,error}=await db.from('expenses').select('*').order('expense_date',{ascending:false}).limit(1000);if(error)throw error
-    return json((data||[]).map(x=>({id:x.id,title:x.title,amount:n(x.amount),category:x.category,costType:x.cost_type,allocationMonths:x.allocation_months,expenseDate:x.expense_date,note:x.note})))
+    return json((data||[]).map(x=>({id:x.id,title:x.title,amount:n(x.amount),category:x.category,costType:x.cost_type,allocationMonths:x.allocation_months,expenseDate:x.expense_date,effectiveStartDate:x.effective_start_date||null,note:x.note})))
   }
   if (method === 'POST' && path === '/expenses') {
-    const b=await body(req), amount=n(b.amount), costType=String(b.costType||'NORMAL').toUpperCase(), months=costType==='HEAVY'?Math.max(2,Math.trunc(n(b.allocationMonths))):1
-    if(!String(b.title||'').trim()||amount<0||!['NORMAL','HEAVY'].includes(costType))return fail('اطلاعات هزینه معتبر نیست')
-    const {data,error}=await db.from('expenses').insert({title:String(b.title).trim(),amount,category:String(b.category||'OTHER').toUpperCase(),cost_type:costType,allocation_months:months,expense_date:new Date().toISOString(),note:String(b.note||'').trim()||null,created_by:user.id}).select().single();if(error)throw error
-    await db.from('activity_logs').insert({user_id:user.id,action:'CREATE_EXPENSE',entity_type:'EXPENSE',entity_id:data.id,details:{amount,costType,allocationMonths:months}})
-    return json({id:data.id,title:data.title,amount:n(data.amount),category:data.category,costType:data.cost_type,allocationMonths:data.allocation_months,expenseDate:data.expense_date,note:data.note},201)
+    manager(user)
+    const b=await body(req)
+    const title=String(b.title||'').trim(), category=String(b.category||'OTHER').toUpperCase()
+    const amountRaw=b.amount, amount=Number(normalizeDigits(amountRaw))
+    const costType=String(b.costType||'NORMAL').toUpperCase()
+    const requestedMonths=Number(normalizeDigits(b.allocationMonths ?? 1))
+    const months=costType==='HEAVY'?requestedMonths:1
+    if(!title||title.length>200||amountRaw==null||amountRaw===''||!Number.isFinite(amount)||amount<0||!['NORMAL','HEAVY'].includes(costType))return fail('اطلاعات هزینه معتبر نیست')
+    if(!['SALARY','ELECTRICITY','WATER','OIL','REPAIR','PARTS','TRANSPORT','RENT','OTHER'].includes(category))return fail('دسته هزینه معتبر نیست')
+    if(costType==='HEAVY'&&(!Number.isInteger(months)||months<2||months>120))return fail('مدت سرشکن هزینه سنگین باید بین ۲ تا ۱۲۰ ماه باشد')
+    const effectiveStartDate=expenseValidateEffectiveDate(b.effectiveStartDate,costType)
+    const {data,error}=await db.from('expenses').insert({title,amount,category,cost_type:costType,allocation_months:months,expense_date:new Date().toISOString(),effective_start_date:effectiveStartDate,note:String(b.note||'').trim()||null,created_by:user.id}).select().single();if(error)throw error
+    await db.from('activity_logs').insert({user_id:user.id,action:'CREATE_EXPENSE',entity_type:'EXPENSE',entity_id:data.id,details:{amount,costType,allocationMonths:months,effectiveStartDate}})
+    return json({id:data.id,title:data.title,amount:n(data.amount),category:data.category,costType:data.cost_type,allocationMonths:data.allocation_months,expenseDate:data.expense_date,effectiveStartDate:data.effective_start_date||null,note:data.note},201)
+  }
+  const expenseEffectiveMatch=path.match(/^\/expenses\/([0-9a-f-]{36})\/effective-start$/i)
+  if(method==='PATCH'&&expenseEffectiveMatch){
+    manager(user)
+    const b=await body(req)
+    const {data:prior,error:readError}=await db.from('expenses').select('id,cost_type,expense_date,effective_start_date').eq('id',expenseEffectiveMatch[1]).maybeSingle()
+    if(readError)throw readError
+    if(!prior)return fail('هزینه یافت نشد',404)
+    const effectiveStartDate=expenseValidateEffectiveDate(b.effectiveStartDate,String(prior.cost_type))
+    const {data,error}=await db.from('expenses').update({effective_start_date:effectiveStartDate}).eq('id',prior.id).select('id,effective_start_date').single()
+    if(error)throw error
+    await db.from('activity_logs').insert({user_id:user.id,action:'UPDATE_EXPENSE_EFFECTIVE_START',entity_type:'EXPENSE',entity_id:prior.id,details:{before:prior.effective_start_date,after:effectiveStartDate}})
+    return json({id:data.id,effectiveStartDate:data.effective_start_date})
   }
   if (method === 'GET' && path === '/returns') {
     const {data,error}=await db.from('sale_returns').select('id,sale_id,return_type,amount_reduction,refund_amount,reason,note,returned_at,sales(customer_id,total_amount,customers(name))').order('returned_at',{ascending:false}).limit(500);if(error)throw error
@@ -455,6 +507,17 @@ async function operations(req: Request, path: string, method: string, user: AppU
     const b=await body(req); const {data,error}=await db.rpc('boostan_return_sale',{p_payload:b,p_actor:user.id});if(error)throw error;return json(data,201)
   }
   return null
+}
+
+function expenseValidateEffectiveDate(input:any,costType:string):string{
+  const d=String(input??'').trim()
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(d))throw Object.assign(new Error('تاریخ شروع اثرگذاری هزینه را مشخص کنید'),{status:400})
+  const parsed=new Date(`${d}T12:00:00Z`)
+  if(!Number.isFinite(parsed.getTime())||parsed.toISOString().slice(0,10)!==d)throw Object.assign(new Error('تاریخ شروع اثرگذاری هزینه معتبر نیست'),{status:400})
+  if(d>tehranTodayKey())throw Object.assign(new Error('تاریخ اثرگذاری نمی‌تواند در آینده باشد'),{status:400})
+  if(String(costType).toUpperCase()==='HEAVY' && costingPersianDay(`${d}T12:00:00+03:30`)!==1)
+    throw Object.assign(new Error('هزینه سنگین در مدل فعلی از ابتدای ماه شمسی انتخابی سرشکن می‌شود'),{status:400})
+  return d
 }
 
 function monthKey(iso:string){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit'}).format(new Date(iso))}
@@ -581,10 +644,15 @@ function costingMonthLabel(index: number): string {
   return `${year}/${String(month).padStart(2, '0')}`
 }
 
+function costingExpenseEffectiveIso(x:any):string{
+  const date=x.effective_start_date==null?'':String(x.effective_start_date)
+  return /^\d{4}-\d{2}-\d{2}$/.test(date)?`${date}T12:00:00+03:30`:String(x.expense_date)
+}
+
 function costingExpensesForMonth(expenses: any[], currentMonthIndex: number) {
   let normal = 0, heavy = 0, normalCount = 0, heavyCount = 0
   for (const x of expenses) {
-    const start = costingPersianMonthIndex(String(x.expense_date))
+    const start = costingPersianMonthIndex(costingExpenseEffectiveIso(x))
     const age = currentMonthIndex - start
     if (age < 0) continue
     const amount = Number(x.amount)
@@ -607,15 +675,17 @@ function costingExpensesForMonth(expenses: any[], currentMonthIndex: number) {
   return { normal, heavy, total: normal + heavy, normalCount, heavyCount }
 }
 
-async function costingReadExpenseRows(asOf: string): Promise<any[]> {
+async function costingReadExpenseRows(_asOf: string): Promise<any[]> {
   // Fetch every matching expense: default PostgREST row limits must not silently
   // omit a part of the cost base, even after the factory accumulates many expenses.
   const rows: any[] = []
   const pageSize = 500
   for (let offset = 0; ; offset += pageSize) {
     const { data, error } = await db.from('expenses')
-      .select('id,amount,cost_type,allocation_months,expense_date')
-      .lte('expense_date', asOf)
+      .select('id,amount,cost_type,allocation_months,expense_date,effective_start_date')
+      // The selected effective month, not the later registration timestamp,
+      // governs restatement of historical reports. Future-effective rows
+      // are excluded during month allocation.
       .order('expense_date', { ascending: true })
       .order('id', { ascending: true })
       .range(offset, offset + pageSize - 1)
@@ -680,14 +750,14 @@ function costingAllocateOverheadForRange(expenses:any[],fromIso:string,toIso:str
   const fromDate=costingGregorianDateKeyToNoonUtc(fromKey),toDate=costingGregorianDateKeyToNoonUtc(toKey)
   if(fromDate.getTime()>toDate.getTime())throw new Error('بازه هزینه معتبر نیست')
 
-  const months=new Map<number,{selectedDays:number;sampleIso:string}>()
+  const months=new Map<number,{selectedDays:number;sampleIso:string;firstDay:number;lastDay:number}>()
   let safety=0
   for(let cursor=new Date(fromDate.getTime());cursor.getTime()<=toDate.getTime();cursor.setUTCDate(cursor.getUTCDate()+1)){
     if(++safety>10000)throw new Error('بازه گزارش برای محاسبه سربار بیش از حد طولانی است')
-    const iso=cursor.toISOString(),monthIndex=costingPersianMonthIndex(iso)
+    const iso=cursor.toISOString(),monthIndex=costingPersianMonthIndex(iso),day=costingPersianDay(iso)
     const current=months.get(monthIndex)
-    if(current)current.selectedDays++
-    else months.set(monthIndex,{selectedDays:1,sampleIso:iso})
+    if(current){current.selectedDays++;current.lastDay=day}
+    else months.set(monthIndex,{selectedDays:1,sampleIso:iso,firstDay:day,lastDay:day})
   }
 
   let normal=0,heavy=0,total=0
@@ -696,7 +766,21 @@ function costingAllocateOverheadForRange(expenses:any[],fromIso:string,toIso:str
     const daysInMonth=costingDaysInPersianMonth(span.sampleIso)
     const monthExpense=costingExpensesForMonth(expenses,monthIndex)
     const ratio=span.selectedDays/daysInMonth
-    const allocatedNormal=monthExpense.normal*ratio
+    // NORMAL: distribute over the manager-selected active days of the Persian
+    // month. Explicit start=first day => full month, regardless of entry date.
+    // NULL legacy dates => full registration month (never infer day 10).
+    const allocatedNormal=expenses.reduce((sum:number,x:any)=>{
+      if(String(x.cost_type).toUpperCase()==='HEAVY')return sum
+      const effectiveIso=costingExpenseEffectiveIso(x)
+      if(costingPersianMonthIndex(effectiveIso)!==monthIndex)return sum
+      const firstActiveDay=x.effective_start_date?costingPersianDay(effectiveIso):1
+      const totalEligibleDays=daysInMonth-firstActiveDay+1
+      const eligibleDays=Math.max(0,span.lastDay-Math.max(span.firstDay,firstActiveDay)+1)
+      const amount=Number(x.amount)
+      if(!Number.isFinite(amount)||amount<0)throw new Error('مبلغ هزینه معتبر نیست')
+      return sum+amount*eligibleDays/totalEligibleDays
+    },0)
+    // HEAVY: retain the existing monthly 4% compound managerial schedule.
     const allocatedHeavy=monthExpense.heavy*ratio
     const allocatedTotal=allocatedNormal+allocatedHeavy
     normal+=allocatedNormal;heavy+=allocatedHeavy;total+=allocatedTotal
