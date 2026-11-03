@@ -458,12 +458,43 @@ async function operations(req: Request, path: string, method: string, user: AppU
   }
   if (method === 'GET' && path === '/grinding') {
     const { data,error }=await db.from('grinding_records').select('*').order('ground_at',{ascending:false}).limit(500);if(error)throw error
-    return json((data||[]).map(x=>({id:x.id,bagCount:Number(x.bag_count||x.defective_count||0),bagWeightKg:n(x.bag_weight_kg||x.approx_weight_each),totalWeightKg:n(x.total_weight),costMode:x.cost_mode||'DAILY',dailyCost:n(x.daily_cost),costPerKg:n(x.cost_per_kg),totalCost:n(x.labor_cost),groundAt:x.ground_at,note:x.note})))
+    return json((data||[]).map(x=>{
+      const original=x.is_voided&&x.void_snapshot?x.void_snapshot:x
+      return {
+        id:x.id,bagCount:Number(original.bag_count||original.defective_count||0),
+        bagWeightKg:n(original.bag_weight_kg||original.approx_weight_each),
+        totalWeightKg:n(original.total_weight),costMode:original.cost_mode||'DAILY',
+        dailyCost:n(original.daily_cost),costPerKg:n(original.cost_per_kg),
+        totalCost:n(original.labor_cost),groundAt:x.ground_at,
+        note:original.note,isVoided:Boolean(x.is_voided),
+        voidedAt:x.voided_at||null,voidReason:x.void_reason||null
+      }
+    }))
   }
   if (method === 'POST' && path === '/grinding') {
     const b=await body(req)
     const {data,error}=await db.rpc('boostan_create_grinding',{p_payload:b,p_actor:user.id});if(error)throw error
     return json(data,201)
+  }
+  const grindingChangeMatch=path.match(/^\/grinding\/([0-9a-f-]{36})$/i)
+  if (grindingChangeMatch && (method==='PUT'||method==='DELETE')) {
+    manager(user)
+    const b=await body(req)
+    const reason=String(b.reason||'').trim()
+    if(reason.length<6||reason.length>500)return fail('علت اصلاح یا ابطال باید حداقل ۶ و حداکثر ۵۰۰ حرف باشد')
+    if(!Number.isFinite(Number(b.expectedTotalWeightKg))||!Number.isFinite(Number(b.expectedTotalCost)))
+      return fail('اطلاعات نسخه فعلی رکورد برای کنترل همزمانی الزامی است')
+    const action=method==='DELETE'?'VOID':'EDIT'
+    const payload=action==='EDIT'?{
+      bagCount:b.bagCount,bagWeightKg:b.bagWeightKg,costMode:b.costMode,
+      dailyCost:b.dailyCost,costPerKg:b.costPerKg,note:b.note,
+      expectedTotalWeightKg:b.expectedTotalWeightKg,expectedTotalCost:b.expectedTotalCost
+    }:{expectedTotalWeightKg:b.expectedTotalWeightKg,expectedTotalCost:b.expectedTotalCost}
+    const {data,error}=await db.rpc('boostan_manager_change_grinding',{
+      p_grinding:grindingChangeMatch[1],p_action:action,p_payload:payload,p_actor:user.id,p_reason:reason
+    })
+    if(error)throw error
+    return json(data)
   }
   if (method === 'GET' && path === '/expenses') {
     manager(user)
@@ -1075,7 +1106,7 @@ async function operationalProfitLoss(fromIso: string, toIso: string) {
     fetchAllRows<any>(() => db.from('material_transactions').select('id,material_id,transaction_type,quantity_kg,unit_cost,reference_type,reference_id,occurred_at,created_at').lte('occurred_at', toIso).order('occurred_at',{ascending:true}).order('created_at',{ascending:true}).order('id',{ascending:true})),
     fetchAllRows<any>(() => db.from('inventory_transactions').select('id,product_id,transaction_type,quantity,reference_type,reference_id,occurred_at,created_at').lte('occurred_at', toIso).order('occurred_at',{ascending:true}).order('created_at',{ascending:true}).order('id',{ascending:true})),
     fetchAllRows<any>(() => db.from('purchases').select('id,purchase_type,product_id,unit_price,purchased_at').lte('purchased_at', toIso).order('purchased_at',{ascending:true}).order('id',{ascending:true})),
-    fetchAllRows<any>(() => db.from('grinding_records').select('id,labor_cost,ground_at').lte('ground_at', toIso).order('ground_at',{ascending:true}).order('id',{ascending:true})),
+    fetchAllRows<any>(() => db.from('grinding_records').select('id,labor_cost,ground_at').eq('is_voided',false).lte('ground_at', toIso).order('ground_at',{ascending:true}).order('id',{ascending:true})),
     fetchAllRows<any>(() => db.from('sale_returns').select('id,sale_id,returned_at').lte('returned_at', toIso).order('returned_at',{ascending:true}).order('id',{ascending:true})),
     fetchAllRows<any>(() => db.from('v_final_product_standard_cost').select('product_id,material_cost')),
     fetchAllRows<any>(() => db.from('products').select('id,weight_kg')),
@@ -1346,7 +1377,7 @@ async function operationsLedger(user: AppUser, url: URL) {
     db.from('v_production_summary').select('*').gte('production_at',fromIso).lte('production_at',toIso).limit(1000),
     db.from('v_sales_summary').select('*').gte('sold_at',fromIso).lte('sold_at',toIso).limit(1000),
     db.from('purchases').select('*').gte('purchased_at',fromIso).lte('purchased_at',toIso).limit(1000),
-    db.from('grinding_records').select('*').gte('ground_at',fromIso).lte('ground_at',toIso).limit(1000),
+    db.from('grinding_records').select('*').eq('is_voided',false).gte('ground_at',fromIso).lte('ground_at',toIso).limit(1000),
     db.from('expenses').select('*').gte('expense_date',fromIso).lte('expense_date',toIso).limit(1000),
     db.from('payments').select('*,customers(name)').gte('paid_at',fromIso).lte('paid_at',toIso).limit(1000),
     db.from('sale_returns').select('*').gte('returned_at',fromIso).lte('returned_at',toIso).limit(1000),
@@ -1379,7 +1410,7 @@ async function reconciliation(user:AppUser){
     db.from('v_customer_balances').select('customer_id,name,phone,balance').gt('balance',0).limit(1000),
     db.from('v_shift_runs').select('id,operator_name,shift_name,status,started_at').neq('status','FINALIZED').lt('started_at',new Date(Date.now()-12*3600000).toISOString()).limit(100),
     db.from('sales').select('id,total_amount,sold_at').gte('sold_at',cutoff).order('sold_at',{ascending:false}).limit(100),
-    db.from('grinding_records').select('id,total_weight,ground_at').gte('ground_at',cutoff).order('ground_at',{ascending:false}).limit(100),
+    db.from('grinding_records').select('id,total_weight,ground_at').eq('is_voided',false).gte('ground_at',cutoff).order('ground_at',{ascending:false}).limit(100),
     db.from('products').select('id,name,weight_kg').eq('is_active',true).limit(100),
   ])
   for(const r of [inv,mats,debts,runs,salesQ,grinds,productsQ])if(r.error)throw r.error
@@ -1424,7 +1455,9 @@ async function reconciliation(user:AppUser){
     ['expenses','expense_date','EXPENSE'],['grinding_records','ground_at','GRINDING'],
   ]
   for(const [table,dateColumn,sourceType] of financialSources){
-    const {data:docs,error:docsError}=await db.from(table).select(sourceType==='PURCHASE'?'id,total_amount':sourceType==='GRINDING'?'id,labor_cost':'id,amount').gte(dateColumn,cutoff).order(dateColumn,{ascending:false}).limit(100)
+    let docsQuery=db.from(table).select(sourceType==='PURCHASE'?'id,total_amount':sourceType==='GRINDING'?'id,labor_cost':'id,amount').gte(dateColumn,cutoff)
+    if(sourceType==='GRINDING')docsQuery=docsQuery.eq('is_voided',false)
+    const {data:docs,error:docsError}=await docsQuery.order(dateColumn,{ascending:false}).limit(100)
     if(docsError)throw docsError
     const ids=(docs||[]).map((x:any)=>x.id)
     if(!ids.length)continue
