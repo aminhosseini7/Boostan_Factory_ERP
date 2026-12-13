@@ -12,15 +12,21 @@ jobs:
   backup:
     runs-on: ubuntu-latest
     steps:
-      - name: نصب ابزار PostgreSQL
-        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Private repository safety gate
+        run: |
+          test "${{ github.event.repository.private }}" = "true" || (echo "Refusing to upload a database backup to a public repository" && exit 1)
+      - name: PostgreSQL 17 client
+        run: docker pull postgres:17
       - name: تهیه نسخه پشتیبان
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           test -n "$SUPABASE_DB_URL" || (echo "SUPABASE_DB_URL secret is missing" && exit 1)
           mkdir -p backup
-          pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner --no-privileges --file="backup/boostan-$(date -u +%Y%m%d-%H%M%S).dump"
+          docker run --rm -e SUPABASE_DB_URL postgres:17 sh -c 'pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner' > "backup/boostan-$(date -u +%Y%m%d-%H%M%S).dump"
+      - name: Verify archive readability
+        run: |
+          for f in backup/*.dump; do test -s "$f" && docker run --rm -i postgres:17 pg_restore --list < "$f" > /dev/null && docker run --rm -i postgres:17 pg_restore --file=/dev/null < "$f" || exit 1; done
       - name: نگهداری فایل پشتیبان
         uses: actions/upload-artifact@v4
         with:

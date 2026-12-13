@@ -1,0 +1,189 @@
+{
+  "baseline_commit": "3cc660698c34ee20f2b6a8584a750ba90bcca34c",
+  "status": "UNDEPLOYED_RC2_VERIFIED_DEPENDENCIES_REQUIRES_STAGING",
+  "rc1_zip_sha256": "8109300ee079bebb407745cba0a32e2e7b3a2523762578e90f68431747072139",
+  "changed_or_added_files": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "rc1_sha256": "8add51613c4078498ded8ffc353f119b7ba341510806d9edc10101fbd19e6884",
+      "rc2_sha256": "368f5793c1209f6c1575470438fa356fc1fd50327dfe38243f510b66c381ce2c"
+    },
+    {
+      "path": ".github/workflows/deploy-pages.yml",
+      "rc1_sha256": "92131505c5cf1cf0523921997b2aa257a61018330614cfe16f5e1c381d0705d4",
+      "rc2_sha256": "d33405cac3fafb446992538368175d4307ac80fb64a868584ff87757be745443"
+    },
+    {
+      "path": ".github/workflows/nightly-backup.yml",
+      "rc1_sha256": "82c10e43f8cc87c1575cdba4dc3093055cf0342574640f4b4e7ebad9ea01085d",
+      "rc2_sha256": "e505f819226710c9f093fcd05e6f99863b9cb405e690afb98f2dc4400ed37813"
+    },
+    {
+      "path": "frontend/public/sw.js",
+      "rc1_sha256": "05f6bb5d8f13a15807488b01fe4e8c7e752940ad77d5f81c94bda0b2c7a71008",
+      "rc2_sha256": "01ac1366b22c4b7c791af2551372840351adb0a08789765380e2678a3f51b222"
+    },
+    {
+      "path": "frontend/src/App.jsx",
+      "rc1_sha256": "4c3d3e90713da76bc064b7f42a537839d116306b4cbf8face408fb326c1d9cfb",
+      "rc2_sha256": "b00d1508bf25953257ad03a087673f497b72cf98cd74c5fda81f6ef7c6fb328a"
+    },
+    {
+      "path": "frontend/src/pages/Assets.jsx",
+      "rc1_sha256": "f1fcd573b811027f0e7681f3f99ace1b1e9e7c32c86d3098dc0df9bef354edd1",
+      "rc2_sha256": "4822e2a6af9274e469e907985e7aa013e38261f95ef89d9f4280fd94466eb8d0"
+    },
+    {
+      "path": "frontend/src/pages/Expenses.jsx",
+      "rc1_sha256": "dbbdb231903d8713c5f134973fba937b0abf9a97bf19cccd37933a703e7d529d",
+      "rc2_sha256": "c203482b44eccbf8a0025c0cd499fd284af85f099c7bf86b05eb027422ca5768"
+    },
+    {
+      "path": "frontend/src/pages/OperationsLedger.jsx",
+      "rc1_sha256": "53a4655786a120b9b9b83dddf1b5773f15297c792e4d0d67433c944307bcbf12",
+      "rc2_sha256": "c04d535132aedb80db05a0689a19b29cfe30c3828fe891b0bda19898e0079d3b"
+    },
+    {
+      "path": "frontend/src/pages/Reports.jsx",
+      "rc1_sha256": "e078ba2fba7c80f286c7834dfa502bf33945607decc0bd8294330cc6755034a8",
+      "rc2_sha256": "7f74052a9bebf0b6b09a54d6868c15fccd2b9a6791a78754ae7ef347bd75c5a2"
+    },
+    {
+      "path": "release/AUDIT_READ_ONLY.sql",
+      "rc1_sha256": "d16a6069beeabab91e0d83495745a09ee1955fb130178005ab5bdc8309e77448",
+      "rc2_sha256": "9e6dfdb05d26145f4eb531bf1482b2b60a73e20ce1c50d72bd8bc3ac8402217f"
+    },
+    {
+      "path": "release/README_FA.txt",
+      "rc1_sha256": "12738e13165dd6998d7040f13e60158c56aaae38ab837171aa297849a2737a69",
+      "rc2_sha256": "61412fca0f194651fa74434dff1dfda962b9ce1ff870330fa7a14dc3042edcdb"
+    },
+    {
+      "path": "release/START_RC2_FA.txt",
+      "rc1_sha256": null,
+      "rc2_sha256": "ca05505781586a20ef8f8264b03ae1713a6efc2befdfcf07baf76ab2151a3d70"
+    },
+    {
+      "path": "release/TEST_RC2.cmd",
+      "rc1_sha256": null,
+      "rc2_sha256": "72a5c400e6aebbe27596014f36120469cebee22e52a86e912e24df5f955c751d"
+    },
+    {
+      "path": "release/TEST_RESULTS.txt",
+      "rc1_sha256": "0928ba827b87459b7debd65b49fe83d663585a10ebf6acff554a844e462ea9a1",
+      "rc2_sha256": "88d957168a0d667857d382bd933415a3c14ccb4b99eda4de18f94f486b287187"
+    },
+    {
+      "path": "supabase/functions/erp-api/index.ts",
+      "rc1_sha256": "09e15435bef4087112d051c995640ea585a0f4160f95d08b5c1c176d318984f8",
+      "rc2_sha256": "0f69f10852dee23af83115649bcac930441e69b2a2945f35a292e8fad402515c"
+    },
+    {
+      "path": "supabase/migrations/202609290001_fix_sale_return_reason.sql",
+      "rc1_sha256": null,
+      "rc2_sha256": "5a3f54cae0e325433d4ab481833b751296bfad2608fce9ea48cfa135072a4866"
+    },
+    {
+      "path": "supabase/migrations/202609290002_fix_return_sale_rpc.sql",
+      "rc1_sha256": null,
+      "rc2_sha256": "78a6a062ec676140313d82b2bedd2da6de295f2f7e0f239d74e7585cbf7ba4d9"
+    },
+    {
+      "path": "supabase/migrations/202611030001_recovered_grinding.sql",
+      "rc1_sha256": null,
+      "rc2_sha256": "105bb73f2538b1478407e65e9316697f684bc45d46c9d8c36cebb4f4781064dd"
+    },
+    {
+      "path": "supabase/migrations/202612130001_inventory_checkpoint_manual_marks.sql",
+      "rc1_sha256": "84ceac6385e286c238e1990913065a00f369d514109dea013cc20a4d5cb247cb",
+      "rc2_sha256": "f686593f223bf468dc6d285cd81b45f5af51b80de5885176c142b823ad4de1fb"
+    },
+    {
+      "path": "supabase/migrations/202612130003_security_reporting.sql",
+      "rc1_sha256": null,
+      "rc2_sha256": "8f4eff9455e371d1dc187c7bf11c47b98c1882e56df363a1809294354f3badeb"
+    },
+    {
+      "path": "supabase/migrations/202612130004_standard_cost_proxy.sql",
+      "rc1_sha256": null,
+      "rc2_sha256": "58dce443b7c9851bda71dc6746972f5d42587ce7eabafa0b518c5469629802ed"
+    },
+    {
+      "path": "supabase/migrations/202612130005_audited_corrections.sql",
+      "rc1_sha256": null,
+      "rc2_sha256": "45d3984be920ec9c7773b504354de5582efb68afec9e739030425796172413d7"
+    },
+    {
+      "path": "supabase/migrations/202612130006_full_audit.sql",
+      "rc1_sha256": null,
+      "rc2_sha256": "e14a983933ae819a49d687cbe19e33d380bac28147fc4620ceba648c5a5299a0"
+    },
+    {
+      "path": "tests/candidate/core.test.mjs",
+      "rc1_sha256": "bc68f62fbc4148dff2f3643fc203048b272cdbda8c3c349b46b7475a421ace82",
+      "rc2_sha256": "390ba25d53a91e2c28e494d4627313c30614db3e4dd4676db8706a62fa034f40"
+    },
+    {
+      "path": "tests/candidate/edge.test.mjs",
+      "rc1_sha256": "e62b01ee2f08e3bf4cf552ae3ebe7eb9278020d455f4719fd20370225a5c68c1",
+      "rc2_sha256": "1b4d4f986555ec07db028ab47fea317df47050e9cd9b387831c96e035f7becea"
+    }
+  ],
+  "removed_files": [],
+  "test_results": {
+    "candidate_passed": 26,
+    "legacy_passed": 4,
+    "parsed_files": 115,
+    "postgresql": "not run",
+    "rc2_build": "user Windows build passed 4.13 s after dependency updates",
+    "dependency_updates": "user lockfile merged byte-for-byte",
+    "user_candidate_passed": 26,
+    "user_legacy_passed": 4,
+    "frontend_production_audit": 0,
+    "full_audit": {
+      "total": 9,
+      "moderate": 6,
+      "high": 3
+    },
+    "browser": "not run",
+    "restore": "not run"
+  },
+  "parent_rc2_zip_sha256": "e60d90630c348b675918c7cf73318da5c5104e23234018ecd1a46ed2050e2109",
+  "dependency_input_zip_sha256": "7bc6d2ab853906c9117b94390723d7b8e73e17972fdebb4b8505e66149c8a955",
+  "verified_dependency_versions": {
+    "node_modules/react-router-dom": "7.18.7",
+    "node_modules/react-router": "7.18.7",
+    "frontend/node_modules/vite": "6.4.6",
+    "node_modules/follow-redirects": "1.16.3",
+    "node_modules/body-parser": "1.20.9",
+    "node_modules/qs": "6.16.3",
+    "node_modules/source-map-js": "1.3.0"
+  },
+  "verified_changes_from_rc2": [
+    {
+      "path": "frontend/package.json",
+      "rc2_sha256": "1efff2f07433cb6f85c92985caa7fd38bda5417e7eb92fbfb2f4e468983ee66d",
+      "verified_sha256": "67159c80364d4abbd491a953bad819dac9e675f647051389d6c5737d7e6591f2"
+    },
+    {
+      "path": "package-lock.json",
+      "rc2_sha256": "58e4355c7749059de475f07a1b3006df7c67726c92250a6b7f511f57f80097ca",
+      "verified_sha256": "a3a4069b884e101754c82d34def0370ed06076941b12b242c79cdebc5069437a"
+    },
+    {
+      "path": "release/START_RC2_FA.txt",
+      "rc2_sha256": "ca05505781586a20ef8f8264b03ae1713a6efc2befdfcf07baf76ab2151a3d70",
+      "verified_sha256": "23cf9b45705f0f3c64f31f7f61907a26ff41d022c417979bc5451394699ea938"
+    },
+    {
+      "path": "release/START_VERIFIED_FA.txt",
+      "rc2_sha256": null,
+      "verified_sha256": "2f157f79c7f8197e5d9be166bab91e9949dd6acbac8dc71688c59cd5cfb01fec"
+    },
+    {
+      "path": "release/TEST_RESULTS.txt",
+      "rc2_sha256": "88d957168a0d667857d382bd933415a3c14ccb4b99eda4de18f94f486b287187",
+      "verified_sha256": "f70c9ffec4d1c28e9992a8515a116f927013d8fd285ceb47aed69a48f73f275f"
+    }
+  ]
+}

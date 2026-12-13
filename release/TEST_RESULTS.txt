@@ -1,0 +1,217 @@
+RC2 tests in assistant environment: Node v22.16.0. 26 candidate tests and 4 legacy tests passed; 115 files parsed via Babel parser extracted from older archive (parser only). No real PostgreSQL or Vite build here; registry DNS EAI_AGAIN. User RC1 build and 24 tests passed separately.
+
+TAP version 13
+# Subtest: stocktake {"book":1000,"count":1400,"gross":400,"defects":0,"end":1200,"expected":2200}
+ok 1 - stocktake {"book":1000,"count":1400,"gross":400,"defects":0,"end":1200,"expected":2200}
+  ---
+  duration_ms: 8.986321
+  type: 'test'
+  ...
+# Subtest: stocktake {"book":1000,"count":1350,"gross":400,"defects":20,"end":1180,"expected":2150}
+ok 2 - stocktake {"book":1000,"count":1350,"gross":400,"defects":20,"end":1180,"expected":2150}
+  ---
+  duration_ms: 3.72034
+  type: 'test'
+  ...
+# Subtest: stocktake {"book":900,"count":1150,"gross":300,"defects":10,"end":700,"expected":1560}
+ok 3 - stocktake {"book":900,"count":1150,"gross":300,"defects":10,"end":700,"expected":1560}
+  ---
+  duration_ms: 0.154403
+  type: 'test'
+  ...
+# Subtest: multiple stocktakes plus sale, full production posted once
+ok 4 - multiple stocktakes plus sale, full production posted once
+  ---
+  duration_ms: 1.507443
+  type: 'test'
+  ...
+# Subtest: no shift standard correction
+ok 5 - no shift standard correction
+  ---
+  duration_ms: 0.227052
+  type: 'test'
+  ...
+# Subtest: mark writes only independent mark and activity tables
+ok 6 - mark writes only independent mark and activity tables
+  ---
+  duration_ms: 10.110396
+  type: 'test'
+  ...
+# Subtest: SQL checkpoint persists request, validates close, and locks ledger
+ok 7 - SQL checkpoint persists request, validates close, and locks ledger
+  ---
+  duration_ms: 2.386099
+  type: 'test'
+  ...
+# Subtest: asset monthly clamping
+ok 8 - asset monthly clamping
+  ---
+  duration_ms: 1.051606
+  type: 'test'
+  ...
+# Subtest: no depreciation before use
+ok 9 - no depreciation before use
+  ---
+  duration_ms: 0.730221
+  type: 'test'
+  ...
+# Subtest: asset fully depreciated at end, residual floor
+ok 10 - asset fully depreciated at end, residual floor
+  ---
+  duration_ms: 2.732501
+  type: 'test'
+  ...
+# Subtest: asset actual-day estimate
+ok 11 - asset actual-day estimate
+  ---
+  duration_ms: 0.326402
+  type: 'test'
+  ...
+# Subtest: signed COGS source contract
+ok 12 - signed COGS source contract
+  ---
+  duration_ms: 6.966526
+  type: 'test'
+  ...
+# Subtest: idempotency is inside one SQL transaction
+ok 13 - idempotency is inside one SQL transaction
+  ---
+  duration_ms: 0.825995
+  type: 'test'
+  ...
+# Subtest: RC2 confirmed costing tables protected by RLS and direct role revocation
+ok 14 - RC2 confirmed costing tables protected by RLS and direct role revocation
+  ---
+  duration_ms: 0.440254
+  type: 'test'
+  ...
+# Subtest: RC2 asset corrections preserve row and avoid accounting writes
+ok 15 - RC2 asset corrections preserve row and avoid accounting writes
+  ---
+  duration_ms: 0.425152
+  type: 'test'
+  ...
+# Subtest: RC2 expense corrections validate original posting and store audit
+ok 16 - RC2 expense corrections validate original posting and store audit
+  ---
+  duration_ms: 16.643086
+  type: 'test'
+  ...
+# (node:2148) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: actual inventory context route uses request URL and correct RPC
+ok 17 - actual inventory context route uses request URL and correct RPC
+  ---
+  duration_ms: 265.14694
+  type: 'test'
+  ...
+# Subtest: legacy unsafe stocktake request rejected
+ok 18 - legacy unsafe stocktake request rejected
+  ---
+  duration_ms: 15.900177
+  type: 'test'
+  ...
+# Subtest: manual marker manager-only; valid patch calls only marker RPC
+ok 19 - manual marker manager-only; valid patch calls only marker RPC
+  ---
+  duration_ms: 10.252636
+  type: 'test'
+  ...
+# Subtest: actual pagination includes rows even when server caps page below requested size
+ok 20 - actual pagination includes rows even when server caps page below requested size
+  ---
+  duration_ms: 9.055721
+  type: 'test'
+  ...
+# Subtest: actual pagination raises at safety cap
+ok 21 - actual pagination raises at safety cap
+  ---
+  duration_ms: 10.021728
+  type: 'test'
+  ...
+# Subtest: actual P&L recognizes negative net COGS from earlier-period sale return
+ok 22 - actual P&L recognizes negative net COGS from earlier-period sale return
+  ---
+  duration_ms: 7.899096
+  type: 'test'
+  ...
+# Subtest: actual overhead keeps original growth and exposes separate nominal value
+ok 23 - actual overhead keeps original growth and exposes separate nominal value
+  ---
+  duration_ms: 3.164013
+  type: 'test'
+  ...
+# Subtest: sales report sends product and exclusive Tehran end to dedicated aggregate RPC
+ok 24 - sales report sends product and exclusive Tehran end to dedicated aggregate RPC
+  ---
+  duration_ms: 13.884456
+  type: 'test'
+  ...
+# Subtest: expense void forwards expected version and reason to audited RPC
+ok 25 - expense void forwards expected version and reason to audited RPC
+  ---
+  duration_ms: 10.737539
+  type: 'test'
+  ...
+# Subtest: asset void operator denied before database
+ok 26 - asset void operator denied before database
+  ---
+  duration_ms: 6.984687
+  type: 'test'
+  ...
+1..26
+# tests 26
+# suites 0
+# pass 26
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1528.298921
+
+
+> boostan-factory-erp@1.0.0-rc.1 test
+> npm --workspace backend test
+
+
+> boostan-factory-erp-backend@1.0.0-rc.1 test
+> node --test tests/unit/*.test.js
+
+TAP version 13
+# Subtest: cash defaults to full payment
+ok 1 - cash defaults to full payment
+  ---
+  duration_ms: 1.824262
+  type: 'test'
+  ...
+# Subtest: credit defaults to zero
+ok 2 - credit defaults to zero
+  ---
+  duration_ms: 0.325842
+  type: 'test'
+  ...
+# Subtest: payment may not exceed total
+ok 3 - payment may not exceed total
+  ---
+  duration_ms: 0.270448
+  type: 'test'
+  ...
+# Subtest: valid partial payment
+ok 4 - valid partial payment
+  ---
+  duration_ms: 0.317939
+  type: 'test'
+  ...
+1..4
+# tests 4
+# suites 0
+# pass 4
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 127.932204
+
+
+User Windows verification after dependency updates (reported output, not independently rerun with installed dependencies here):
+Node v24.13.1, npm 11.8.0; npm ci succeeded; 26 candidate tests + 4 legacy tests passed; Vite 6.4.6 build succeeded in 4.13 s, 746 modules; main JS 249.18 KB, dashboard 410.58 KB; npm audit --workspace frontend --omit=dev: 0 vulnerabilities; full npm audit: 9 vulnerabilities (6 moderate, 3 high). The user supplied lockfile and manifests were verified and merged byte-for-byte. Browser, PostgreSQL and backup restore tests NOT performed.

@@ -1,0 +1,5 @@
+// Straight-line by actual calendar days across the selected number of months.
+// The start is inclusive, end exclusive. Dates are date-only UTC; clamp month-end.
+const day=86400000;
+export function addMonthsClamped(date,months){const d=new Date(`${date}T00:00:00Z`),y=d.getUTCFullYear(),m=d.getUTCMonth()+months,last=new Date(Date.UTC(y,m+1,0)).getUTCDate();return new Date(Date.UTC(y,m,Math.min(d.getUTCDate(),last))).toISOString().slice(0,10)}
+export function depreciation(asset,asOf){const start=String(asset.in_service_date),end=addMonthsClamped(start,Number(asset.useful_months));const cost=Number(asset.acquisition_cost),residual=Number(asset.residual_value);const t=s=>Date.parse(`${s}T00:00:00Z`);const duration=(t(end)-t(start))/day;const elapsed=Math.max(0,Math.min(duration,(t(asOf)+day-t(start))/day));const accumulated=Math.round((cost-residual)*elapsed/duration*100)/100;return {end,accumulated,bookValue:Math.round((cost-accumulated)*100)/100,monthly:(cost-residual)/Number(asset.useful_months)}}

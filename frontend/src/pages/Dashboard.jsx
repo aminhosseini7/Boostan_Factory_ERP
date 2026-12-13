@@ -184,6 +184,7 @@ export default function Dashboard(){
             <Card label="سود پس از بهای مواد" value={formatToman(pnl.grossProfit)}/>
             <Card label="سهم NORMAL در بازه" value={formatToman(pnl.normalExpenses)} sub="سرشکن روزانه از هزینه ماه"/>
             <Card label="سهم HEAVY در بازه" value={formatToman(pnl.heavyExpensesAllocated)} sub="سرشکن ماهانه با رشد ۴٪"/>
+            {pnl.nominalOperatingProfit!=null&&<Card label="سود عملیاتی بدون رشد فرضی ۴٪" value={formatToman(pnl.nominalOperatingProfit)} sub="برآورد بدون تورم؛ پیش از استهلاک دارایی‌های مستقل"/>}
             <Card label="سربار تخصیص‌یافته به بازه" value={formatToman(pnl.overheadAllocated)} sub="NORMAL + HEAVY"/>
             <Card label="کسری/خروج اصلاحی موجودی" value={formatToman(pnl.inventoryAdjustmentLoss)}/>
             <Card label="سود / زیان عملیاتی" value={formatToman(pnl.operatingProfit)} sub={`اطمینان بهای مواد: ${pnlConfidence}`}/>

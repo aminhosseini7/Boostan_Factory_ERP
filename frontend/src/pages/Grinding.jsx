@@ -73,6 +73,7 @@ export default function Grinding() {
         Date.now() - Date.parse(row.groundAt) >= 0 &&
         Date.now() - Date.parse(row.groundAt) < 10 * 60 * 1000);
       if (duplicate && !window.confirm('یک آسیاب با همین تعداد، وزن و هزینه در ۱۰ دقیقه اخیر ثبت شده است. آیا مطمئن هستید این آسیاب جدید و مستقل است؟')) return;
+      if(duplicate)payload.duplicateOverride=true;
     }
     setBusy(true);
     try {
@@ -88,7 +89,7 @@ export default function Grinding() {
       }
       setEditing(null); setReason(''); setForm(blank);
       await load();
-    } catch (err) { setError(err); } finally { setBusy(false); }
+    } catch (err) { setError(err); await load(); } finally { setBusy(false); }
   }
   async function voidRow(row) {
     if (busy || row.isVoided) return;

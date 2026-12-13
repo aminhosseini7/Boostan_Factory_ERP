@@ -97,7 +97,10 @@ async function login(req: Request) {
   const b = await body(req)
   const username = String(b.username || '').trim()
   const password = String(b.password || '')
-  if (!username || !password) return fail('نام کاربری و رمز عبور الزامی است', 400)
+  if (!username || !password || username.length>100 || password.length>256) return fail('نام کاربری و رمز عبور معتبر الزامی است', 400)
+  const reservation=await db.rpc('boostan_reserve_login',{p_username:username})
+  if(reservation.error)throw reservation.error
+  if(reservation.data!==true)return fail('تعداد تلاش ورود بیش از حد مجاز است؛ پس از ۱۵ دقیقه دوباره تلاش کنید',429)
   const { data, error } = await db.from('users').select('id,username,full_name,password_hash,role,is_active').eq('username', username).maybeSingle()
   if (error) throw error
   if (!data || !data.is_active || !(await bcrypt.compare(password, data.password_hash))) return fail('نام کاربری یا رمز عبور اشتباه است', 401)
@@ -171,17 +174,24 @@ async function customers(req: Request, path: string, method: string, user: AppUs
     const mapped=(data||[]).map(x=>({...mapCustomer(x),balance:balanceMap.get(x.id)||0,hasDebt:(balanceMap.get(x.id)||0)>0})).sort((a,b)=>b.balance-a.balance||a.name.localeCompare(b.name,'fa'))
     return json(user.role==='MANAGER'?mapped:mapped.map(({balance,...rest})=>rest))
   }
+  const manualMark = path.match(/^\/customers\/([0-9a-f-]{36})\/sales\/([0-9a-f-]{36})\/manual-mark$/i)
+  if (method==='PATCH' && manualMark) {
+    manager(user); const b=await body(req)
+    if(typeof b.marked!=='boolean') return fail('وضعیت نشانگر معتبر نیست')
+    const {data,error}=await db.rpc('boostan_mark_sale_manual',{p_customer:manualMark[1],p_sale:manualMark[2],p_marked:b.marked,p_actor:user.id})
+    if(error)throw error;return json(data)
+  }
   if (method === 'GET' && statementId) {
     manager(user)
     const [{ data: customer, error: ec }, { data: sales, error: es }, { data: pays, error: ep }, { data: bal, error: eb }] = await Promise.all([
       db.from('customers').select('*').eq('id', statementId).maybeSingle(),
-      db.from('v_sales_summary').select('id,total_amount,net_total,returned_amount,payment_type,payment_amount,status,sold_at').eq('customer_id', statementId).order('sold_at', { ascending: false }),
-      db.from('payments').select('id,sale_id,amount,payment_method,paid_at,note').eq('customer_id', statementId).order('paid_at', { ascending: false }),
+      fullRows(()=>db.from('v_sales_summary').select('id,total_amount,net_total,returned_amount,payment_type,payment_amount,status,sold_at').eq('customer_id', statementId).order('sold_at', { ascending: false }).order('id')),
+      fullRows(()=>db.from('payments').select('id,sale_id,amount,payment_method,paid_at,note').eq('customer_id', statementId).order('paid_at', { ascending: false }).order('id')),
       db.from('v_customer_balances').select('balance,discounts_total').eq('customer_id', statementId).maybeSingle(),
     ])
     if (ec || es || ep || eb) throw ec || es || ep || eb
     if (!customer) return fail('مشتری پیدا نشد', 404)
-    const {data:discountRows,error:discountError}=await db.from('settlement_discounts').select('id,amount,note,created_at,payment_id').eq('customer_id',statementId).order('created_at',{ascending:false})
+    const {data:discountRows,error:discountError}=await fullRows(()=>db.from('settlement_discounts').select('id,amount,note,created_at,payment_id').eq('customer_id',statementId).order('created_at',{ascending:false}).order('id'))
     if(discountError)throw discountError
     // Enrich ONLY the manager customer statement response. Never modify accounting records.
     // Query in ID batches and page results to avoid Supabase's default 1000-row cap.
@@ -212,7 +222,13 @@ async function customers(req: Request, path: string, method: string, user: AppUs
         rowStart+=500
       }
     }
-    return json({discounts:(discountRows||[]).map(x=>({id:x.id,amount:n(x.amount),note:x.note,createdAt:x.created_at,paymentId:x.payment_id})),discountTotal:n(bal?.discounts_total), customer: mapCustomer(customer), sales: (sales || []).map(x => ({ id: x.id, totalAmount: n(x.total_amount), netTotal: n(x.net_total), returnedAmount: n(x.returned_amount), paymentType: x.payment_type, paymentAmount: n(x.payment_amount), status: x.status, soldAt: x.sold_at, items: [...(statementItemsBySale.get(String(x.id))?.values()||[])].sort((a,b)=>(a.productCode||'').localeCompare(b.productCode||'','fa')) })), payments: (pays || []).map(x => ({ id: x.id, saleId: x.sale_id, amount: n(x.amount), paymentMethod: x.payment_method, paidAt: x.paid_at, note: x.note })), balance: n(bal?.balance) })
+    const manualMarks=new Map<string,boolean>()
+    for(let i=0;i<statementSaleIds.length;i+=75){
+      const {data,error}=await db.from('sale_manual_marks').select('sale_id,marked').in('sale_id',statementSaleIds.slice(i,i+75))
+      if(error)throw error
+      for(const mark of data||[])manualMarks.set(mark.sale_id,mark.marked===true)
+    }
+    return json({discounts:(discountRows||[]).map(x=>({id:x.id,amount:n(x.amount),note:x.note,createdAt:x.created_at,paymentId:x.payment_id})),discountTotal:n(bal?.discounts_total), customer: mapCustomer(customer), sales: (sales || []).map(x => ({ id: x.id, totalAmount: n(x.total_amount), netTotal: n(x.net_total), returnedAmount: n(x.returned_amount), paymentType: x.payment_type, paymentAmount: n(x.payment_amount), status: x.status, soldAt: x.sold_at, manualSettled:manualMarks.get(x.id)===true, items: [...(statementItemsBySale.get(String(x.id))?.values()||[])].sort((a,b)=>(a.productCode||'').localeCompare(b.productCode||'','fa')) })), payments: (pays || []).map(x => ({ id: x.id, saleId: x.sale_id, amount: n(x.amount), paymentMethod: x.payment_method, paidAt: x.paid_at, note: x.note })), balance: n(bal?.balance) })
   }
   if (method === 'GET' && id) {
     const { data, error } = await db.from('customers').select('*').eq('id', id).maybeSingle(); if (error) throw error
@@ -355,6 +371,13 @@ async function sales(req: Request, path: string, method: string, user: AppUser, 
   return null
 }
 
+async function createOnce(kind:string,b:any,user:AppUser,payload:any){
+  manager(user)
+  if(typeof b.requestId!=='string'||!/^[0-9a-f-]{36}$/i.test(b.requestId))return fail('صفحه را تازه‌سازی کنید؛ شناسه یکتای ثبت لازم است',409)
+  const {data,error}=await db.rpc('boostan_manager_create_once',{p_request:b.requestId,p_operation:kind,p_payload:payload,p_actor:user.id})
+  if(error)throw error
+  return json(data,201)
+}
 async function payments(req: Request, path: string, method: string, user: AppUser) {
   manager(user)
   if (method === 'GET' && path === '/payments') {
@@ -364,8 +387,7 @@ async function payments(req: Request, path: string, method: string, user: AppUse
   if (method === 'POST' && path === '/payments') {
     const b = await body(req)
     if(!Number.isFinite(Number(normalizeDigits(b.amount))) || !Number.isFinite(Number(normalizeDigits(b.discountAmount ?? 0))) || n(b.amount)<0 || n(b.discountAmount)<0) return fail('مبلغ وصول یا تخفیف معتبر نیست')
-    const { data, error } = await db.rpc('boostan_payment_with_discount', { p_customer: b.customerId, p_amount: n(b.amount), p_discount: n(b.discountAmount), p_method: String(b.paymentMethod || 'CASH'), p_actor: user.id, p_note: b.note || null }); if (error) throw error
-    return json(data, 201)
+    return createOnce('PAYMENT',b,user,{customerId:b.customerId,amount:n(b.amount),discountAmount:n(b.discountAmount),paymentMethod:String(b.paymentMethod||'CASH'),note:b.note||null})
   }
   return null
 }
@@ -411,11 +433,20 @@ async function inventory(req: Request, path: string, method: string, user: AppUs
     const { data, error } = await db.rpc('boostan_adjust_inventory', { p_product: b.productId, p_direction: b.direction, p_quantity: n(b.quantity), p_actor: user.id, p_at: new Date().toISOString(), p_note: b.note || null }); if (error) throw error
     return json(data, 201)
   }
+  if(method==='GET' && path==='/inventory/stocktake-context'){
+    manager(user);const product=new URL(req.url).searchParams.get('productId')
+    if(!product||!/^[0-9a-f-]{36}$/i.test(product))return fail('محصول معتبر نیست')
+    const {data,error}=await db.rpc('boostan_stocktake_context',{p_product:product,p_actor:user.id});if(error)throw error
+    return json(data)
+  }
   if (method === 'POST' && path === '/inventory/set-actual') {
     manager(user); const b = await body(req)
-    if (!b.productId || b.actualStock === '' || b.actualStock == null || n(b.actualStock) < 0) return fail('موجودی واقعی معتبر نیست')
-    const { data, error } = await db.rpc('boostan_set_inventory_actual', { p_product: b.productId, p_actual: n(b.actualStock), p_actor: user.id, p_note: String(b.note || '').trim() }); if (error) throw error
-    return json(data, 201)
+    if(!b.context||!b.requestId)return fail('صفحه انبار را تازه‌سازی کنید و شمارش جدید انجام دهید',409)
+    const actual=Number(normalizeDigits(b.actualStock))
+    if(b.actualStock==null||String(b.actualStock).trim()===''||!Number.isSafeInteger(actual)||actual<0)return fail('موجودی واقعی باید عدد صحیح نامنفی باشد')
+    const payload={productId:b.productId,actualStock:actual,note:String(b.note||'').trim(),context:b.context,requestId:b.requestId,counter:normalizeDigits(b.counter),defects:normalizeDigits(b.defects)}
+    const {data,error}=await db.rpc('boostan_stocktake_checkpoint',{p_payload:payload,p_actor:user.id});if(error)throw error
+    return json(data,201)
   }
   return null
 }
@@ -443,6 +474,17 @@ async function materials(req: Request, path: string, method: string, user: AppUs
 
 async function operations(req: Request, path: string, method: string, user: AppUser) {
   manager(user)
+  if(method==='GET'&&path==='/assets')return json(await fetchAllRows(()=>db.from('factory_fixed_assets').select('*').order('code').order('id')))
+  const assetChange=path.match(/^\/assets\/([0-9a-f-]{36})$/i)
+  if((method==='POST'&&path==='/assets')||(method==='PUT'&&assetChange)){
+    const b=await body(req), code=String(b.code||'').trim(),name=String(b.name||'').trim(),cost=Number(b.cost),residual=Number(b.residual),months=Number(b.months),inServiceDate=String(b.inServiceDate||'')
+    const date=new Date(`${inServiceDate}T12:00:00Z`)
+    if(!code||code.length>80||!name||name.length>200||!Number.isFinite(cost)||cost<=0||!Number.isFinite(residual)||residual<0||residual>cost||!Number.isInteger(months)||months<1||months>600||!/^\d{4}-\d{2}-\d{2}$/.test(inServiceDate)||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==inServiceDate)return fail('مشخصات دارایی معتبر نیست')
+    const payload={code,name,cost,residual,months,inServiceDate,note:String(b.note||'').trim()||null}
+    if(assetChange){const {data,error}=await db.rpc('boostan_correct_asset',{p_id:assetChange[1],p_actor:user.id,p_action:'EDIT',p_expected:b.expectedVersion,p_payload:payload,p_reason:b.reason});if(error)throw error;return json(data)}
+    return createOnce('ASSET',b,user,payload)
+  }
+  if(method==='DELETE'&&assetChange){const b=await body(req);const {data,error}=await db.rpc('boostan_correct_asset',{p_id:assetChange[1],p_actor:user.id,p_action:'VOID',p_expected:b.expectedVersion,p_payload:{},p_reason:b.reason});if(error)throw error;return json(data)}
   if (method === 'GET' && path === '/purchases') {
     const { data, error } = await db.from('purchases').select('*').order('purchased_at', { ascending: false }).limit(500); if (error) throw error
     return json((data || []).map(x => ({ id:x.id,purchaseType:x.purchase_type,supplierName:x.supplier_name,itemName:x.item_name,productId:x.product_id,materialId:x.inventory_material_id,quantity:n(x.quantity),weightKg:n(x.weight_kg),unit:x.unit,unitPrice:n(x.unit_price),totalAmount:n(x.total_amount),purchasedAt:x.purchased_at,note:x.note })))
@@ -452,9 +494,8 @@ async function operations(req: Request, path: string, method: string, user: AppU
     // The database routine maps RAW_MATERIAL to RAW-READY and USED_SCRAP/OTHER
     // to SCRAP-GRIND; FINISHED_PRODUCT goes to its selected product's warehouse.
     // Ignore any older client-provided manual destination to prevent misrouting.
-    const {materialId:_ignored,...payload}=b
-    const {data,error}=await db.rpc('boostan_create_purchase',{p_payload:payload,p_actor:user.id});if(error)throw error
-    return json(data,201)
+    const {materialId:_ignored,requestId:_request,...payload}=b
+    return createOnce('PURCHASE',b,user,payload)
   }
   if (method === 'GET' && path === '/grinding') {
     const { data,error }=await db.from('grinding_records').select('*').order('ground_at',{ascending:false}).limit(500);if(error)throw error
@@ -473,8 +514,8 @@ async function operations(req: Request, path: string, method: string, user: AppU
   }
   if (method === 'POST' && path === '/grinding') {
     const b=await body(req)
-    const {data,error}=await db.rpc('boostan_create_grinding',{p_payload:b,p_actor:user.id});if(error)throw error
-    return json(data,201)
+    const {requestId:_request,...payload}=b
+    return createOnce('GRINDING',b,user,payload)
   }
   const grindingChangeMatch=path.match(/^\/grinding\/([0-9a-f-]{36})$/i)
   if (grindingChangeMatch && (method==='PUT'||method==='DELETE')) {
@@ -499,9 +540,10 @@ async function operations(req: Request, path: string, method: string, user: AppU
   if (method === 'GET' && path === '/expenses') {
     manager(user)
     const {data,error}=await db.from('expenses').select('*').order('expense_date',{ascending:false}).limit(1000);if(error)throw error
-    return json((data||[]).map(x=>({id:x.id,title:x.title,amount:n(x.amount),category:x.category,costType:x.cost_type,allocationMonths:x.allocation_months,expenseDate:x.expense_date,effectiveStartDate:x.effective_start_date||null,note:x.note})))
+    return json((data||[]).map(x=>({id:x.id,title:x.title,amount:n(x.amount),category:x.category,costType:x.cost_type,allocationMonths:x.allocation_months,expenseDate:x.expense_date,effectiveStartDate:x.effective_start_date||null,note:x.note,isVoided:Boolean(x.is_voided),correctionVersion:n(x.correction_version)})))
   }
-  if (method === 'POST' && path === '/expenses') {
+  const expenseChange=path.match(/^\/expenses\/([0-9a-f-]{36})$/i)
+  if ((method === 'POST' && path === '/expenses')||(method==='PUT'&&expenseChange)) {
     manager(user)
     const b=await body(req)
     const title=String(b.title||'').trim(), category=String(b.category||'OTHER').toUpperCase()
@@ -513,29 +555,23 @@ async function operations(req: Request, path: string, method: string, user: AppU
     if(!['SALARY','ELECTRICITY','WATER','OIL','REPAIR','PARTS','TRANSPORT','RENT','OTHER'].includes(category))return fail('دسته هزینه معتبر نیست')
     if(costType==='HEAVY'&&(!Number.isInteger(months)||months<2||months>120))return fail('مدت سرشکن هزینه سنگین باید بین ۲ تا ۱۲۰ ماه باشد')
     const effectiveStartDate=expenseValidateEffectiveDate(b.effectiveStartDate,costType)
-    const {data,error}=await db.from('expenses').insert({title,amount,category,cost_type:costType,allocation_months:months,expense_date:new Date().toISOString(),effective_start_date:effectiveStartDate,note:String(b.note||'').trim()||null,created_by:user.id}).select().single();if(error)throw error
-    await db.from('activity_logs').insert({user_id:user.id,action:'CREATE_EXPENSE',entity_type:'EXPENSE',entity_id:data.id,details:{amount,costType,allocationMonths:months,effectiveStartDate}})
-    return json({id:data.id,title:data.title,amount:n(data.amount),category:data.category,costType:data.cost_type,allocationMonths:data.allocation_months,expenseDate:data.expense_date,effectiveStartDate:data.effective_start_date||null,note:data.note},201)
+    const payload={title,amount,category,costType,allocationMonths:months,effectiveStartDate,note:String(b.note||'').trim()||null}
+    if(expenseChange){const {data,error}=await db.rpc('boostan_correct_expense',{p_id:expenseChange[1],p_actor:user.id,p_action:'EDIT',p_expected:b.expectedVersion,p_payload:payload,p_reason:b.reason});if(error)throw error;return json(data)}
+    return createOnce('EXPENSE',b,user,payload)
   }
   const expenseEffectiveMatch=path.match(/^\/expenses\/([0-9a-f-]{36})\/effective-start$/i)
-  if(method==='PATCH'&&expenseEffectiveMatch){
-    manager(user)
-    const b=await body(req)
-    const {data:prior,error:readError}=await db.from('expenses').select('id,cost_type,expense_date,effective_start_date').eq('id',expenseEffectiveMatch[1]).maybeSingle()
-    if(readError)throw readError
-    if(!prior)return fail('هزینه یافت نشد',404)
-    const effectiveStartDate=expenseValidateEffectiveDate(b.effectiveStartDate,String(prior.cost_type))
-    const {data,error}=await db.from('expenses').update({effective_start_date:effectiveStartDate}).eq('id',prior.id).select('id,effective_start_date').single()
-    if(error)throw error
-    await db.from('activity_logs').insert({user_id:user.id,action:'UPDATE_EXPENSE_EFFECTIVE_START',entity_type:'EXPENSE',entity_id:prior.id,details:{before:prior.effective_start_date,after:effectiveStartDate}})
-    return json({id:data.id,effectiveStartDate:data.effective_start_date})
+  if((method==='PATCH'&&expenseEffectiveMatch)||(method==='DELETE'&&expenseChange)){
+    const b=await body(req),id=(expenseEffectiveMatch||expenseChange)![1]
+    let payload:any={};const action=method==='DELETE'?'VOID':'DATE'
+    if(action==='DATE'){const {data:prior,error}=await db.from('expenses').select('cost_type').eq('id',id).maybeSingle();if(error)throw error;if(!prior)return fail('هزینه یافت نشد',404);payload={effectiveStartDate:expenseValidateEffectiveDate(b.effectiveStartDate,prior.cost_type)}}
+    const {data,error}=await db.rpc('boostan_correct_expense',{p_id:id,p_actor:user.id,p_action:action,p_expected:b.expectedVersion,p_payload:payload,p_reason:b.reason});if(error)throw error;return json(data)
   }
   if (method === 'GET' && path === '/returns') {
     const {data,error}=await db.from('sale_returns').select('id,sale_id,return_type,amount_reduction,refund_amount,reason,note,returned_at,sales(customer_id,total_amount,customers(name))').order('returned_at',{ascending:false}).limit(500);if(error)throw error
     return json((data||[]).map((x:any)=>({id:x.id,saleId:x.sale_id,returnType:x.return_type,amountReduction:n(x.amount_reduction),refundAmount:n(x.refund_amount),reason:x.reason,note:x.note,returnedAt:x.returned_at,customerName:x.sales?.customers?.name||null,saleTotal:n(x.sales?.total_amount)})))
   }
   if (method === 'POST' && path === '/returns') {
-    const b=await body(req); const {data,error}=await db.rpc('boostan_return_sale',{p_payload:b,p_actor:user.id});if(error)throw error;return json(data,201)
+    const b=await body(req);const {requestId:_request,...payload}=b;return createOnce('RETURN',b,user,payload)
   }
   return null
 }
@@ -556,6 +592,8 @@ function dateKey(iso:string){return new Intl.DateTimeFormat('en-CA',{timeZone:'A
 function tehranTodayKey(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}
 function addMonthsKey(key:string,delta:number){const [y,m]=key.split('-').map(Number);const d=new Date(Date.UTC(y,m-1+delta,1));return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}`}
 
+async function fullRows(query:()=>any):Promise<{data:any[],error:null}>{return {data:await fetchAllRows(query),error:null}}
+
 async function financeSummary(user: AppUser, url: URL) {
   manager(user)
   const tehranToday=tehranTodayKey()
@@ -565,11 +603,11 @@ async function financeSummary(user: AppUser, url: URL) {
   if(to>tehranToday)return fail('تاریخ پایان گزارش نمی‌تواند بعد از امروز باشد؛ سود و زیان فقط برای دوره تحقق‌یافته محاسبه می‌شود')
   const fromIso=`${from}T00:00:00+03:30`,toIso=`${to}T23:59:59.999+03:30`
   const [{data:prod,error:ep},{data:salesData,error:es},{data:returnsData,error:er},{data:materialsData,error:em},{data:cashData,error:ec},pnl] = await Promise.all([
-    db.from('v_production_summary').select('quantity,weight_kg,production_at').gte('production_at',fromIso).lte('production_at',toIso),
-    db.from('sales').select('subtotal,discount_amount,total_amount,sold_at').gte('sold_at',fromIso).lte('sold_at',toIso),
-    db.from('sale_returns').select('amount_reduction,returned_at').gte('returned_at',fromIso).lte('returned_at',toIso),
-    db.from('v_material_stock').select('*').order('name'),
-    db.from('financial_entries').select('direction,amount,cash_effect,occurred_at').eq('cash_effect',true).gte('occurred_at',fromIso).lte('occurred_at',toIso),
+    fullRows(()=>db.from('v_production_summary').select('quantity,weight_kg,production_at').gte('production_at',fromIso).lte('production_at',toIso).order('id',{ascending:true})),
+    fullRows(()=>db.from('sales').select('subtotal,discount_amount,total_amount,sold_at').gte('sold_at',fromIso).lte('sold_at',toIso).order('id',{ascending:true})),
+    fullRows(()=>db.from('sale_returns').select('amount_reduction,returned_at').gte('returned_at',fromIso).lte('returned_at',toIso).order('id',{ascending:true})),
+    fullRows(()=>db.from('v_material_stock').select('*').order('name').order('material_id',{ascending:true})),
+    fullRows(()=>db.from('financial_entries').select('direction,amount,cash_effect,occurred_at').eq('cash_effect',true).gte('occurred_at',fromIso).lte('occurred_at',toIso).order('id',{ascending:true})),
     operationalProfitLoss(fromIso,toIso),
   ])
   if(ep||es||er||em||ec)throw ep||es||er||em||ec
@@ -590,7 +628,7 @@ async function financeSummary(user: AppUser, url: URL) {
     settlementDiscounts:n(pnl.settlementDiscounts),revenue,
     materialCogs:n(pnl.materialCogs),saleCogs:n(pnl.saleCogs),returnCogs:n(pnl.returnCogs),grossProfit,
     normalExpenses:n(pnl.normalExpenses),heavyExpensesAllocated:n(pnl.heavyExpensesAllocated),overheadAllocated:n(pnl.overheadAllocated),
-    overheadBreakdown:pnl.overheadBreakdown,inventoryAdjustmentLoss:n(pnl.inventoryAdjustmentLoss),operatingProfit,
+    overheadBreakdown:pnl.overheadBreakdown,heavyNominal:pnl.heavyNominal,inflationComponent:pnl.inflationComponent,nominalOperatingProfit:operatingProfit+n(pnl.inflationComponent),inventoryAdjustmentLoss:n(pnl.inventoryAdjustmentLoss),operatingProfit,
     estimatedCogs:n(pnl.estimatedCogs),estimatedCogsQty:n(pnl.estimatedCogsQty),estimatedShare:n(pnl.estimatedShare),
     costingConfidence:pnl.costingConfidence,materialUnderflowQty:n(pnl.materialUnderflowQty),finishedUnderflowQty:n(pnl.finishedUnderflowQty),
     openingBasisSource:pnl.openingBasisSource,method:'MOVING_WEIGHTED_AVERAGE_MATERIAL',
@@ -601,14 +639,14 @@ async function financeSummary(user: AppUser, url: URL) {
 
 async function currentStatus(user: AppUser) {
   manager(user)
-  const monthStart=new Date();monthStart.setUTCDate(1);monthStart.setUTCHours(0,0,0,0)
+  const todayKey=tehranTodayKey(), dayStart=`${todayKey}T00:00:00+03:30`, monthStart=new Date(`${todayKey.slice(0,7)}-01T00:00:00+03:30`)
   const [{data:inv,error:ei},{data:materialsData,error:em},{data:debts,error:ed},{data:salesData,error:es},{data:prod,error:ep},{data:fin,error:ef}] = await Promise.all([
-    db.from('v_inventory_stock').select('*').order('name'),
-    db.from('v_material_stock').select('*').order('name'),
-    db.from('v_customer_balances').select('*').order('balance',{ascending:false}),
-    db.from('v_sales_summary').select('subtotal,total_amount,net_total,sold_at').order('sold_at',{ascending:false}).limit(2000),
-    db.from('v_production_summary').select('quantity,gross_quantity,defects,production_at').order('production_at',{ascending:false}).limit(2000),
-    db.from('financial_entries').select('direction,amount,cash_effect,occurred_at').eq('cash_effect',true).gte('occurred_at',monthStart.toISOString()).limit(3000),
+    fullRows(()=>db.from('v_inventory_stock').select('*').order('name').order('product_id',{ascending:true})),
+    fullRows(()=>db.from('v_material_stock').select('*').order('name').order('material_id',{ascending:true})),
+    fullRows(()=>db.from('v_customer_balances').select('*').order('balance',{ascending:false}).order('customer_id',{ascending:true})),
+    fullRows(()=>db.from('v_sales_summary').select('subtotal,total_amount,net_total,sold_at').gte('sold_at',dayStart).order('id',{ascending:true})),
+    fullRows(()=>db.from('v_production_summary').select('quantity,gross_quantity,defects,production_at').gte('production_at',dayStart).order('id',{ascending:true})),
+    fullRows(()=>db.from('financial_entries').select('direction,amount,cash_effect,occurred_at').eq('cash_effect',true).gte('occurred_at',monthStart.toISOString()).order('id',{ascending:true})),
   ])
   if(ei||em||ed||es||ep||ef)throw ei||em||ed||es||ep||ef
   const today=dateKey(new Date().toISOString()),todaySales=(salesData||[]).filter(x=>dateKey(x.sold_at)===today),todayProd=(prod||[]).filter(x=>dateKey(x.production_at)===today)
@@ -709,22 +747,7 @@ function costingExpensesForMonth(expenses: any[], currentMonthIndex: number) {
 async function costingReadExpenseRows(_asOf: string): Promise<any[]> {
   // Fetch every matching expense: default PostgREST row limits must not silently
   // omit a part of the cost base, even after the factory accumulates many expenses.
-  const rows: any[] = []
-  const pageSize = 500
-  for (let offset = 0; ; offset += pageSize) {
-    const { data, error } = await db.from('expenses')
-      .select('id,amount,cost_type,allocation_months,expense_date,effective_start_date')
-      // The selected effective month, not the later registration timestamp,
-      // governs restatement of historical reports. Future-effective rows
-      // are excluded during month allocation.
-      .order('expense_date', { ascending: true })
-      .order('id', { ascending: true })
-      .range(offset, offset + pageSize - 1)
-    if (error) throw error
-    rows.push(...(data || []))
-    if (!data || data.length < pageSize) break
-  }
-  return rows
+  return fetchAllRows(()=>db.from('expenses').select('id,amount,cost_type,allocation_months,expense_date,effective_start_date').order('expense_date',{ascending:true}).order('id',{ascending:true}))
 }
 
 
@@ -791,7 +814,7 @@ function costingAllocateOverheadForRange(expenses:any[],fromIso:string,toIso:str
     else months.set(monthIndex,{selectedDays:1,sampleIso:iso,firstDay:day,lastDay:day})
   }
 
-  let normal=0,heavy=0,total=0
+  let normal=0,heavy=0,total=0,heavyNominal=0
   const breakdown:CostingOverheadMonthAllocation[]=[]
   for(const [monthIndex,span] of [...months.entries()].sort((a,b)=>a[0]-b[0])){
     const daysInMonth=costingDaysInPersianMonth(span.sampleIso)
@@ -813,6 +836,8 @@ function costingAllocateOverheadForRange(expenses:any[],fromIso:string,toIso:str
     },0)
     // HEAVY: retain the existing monthly 4% compound managerial schedule.
     const allocatedHeavy=monthExpense.heavy*ratio
+    const nominal=expenses.reduce((sum:number,x:any)=>{const age=monthIndex-costingPersianMonthIndex(costingExpenseEffectiveIso(x));return sum+(String(x.cost_type).toUpperCase()==='HEAVY'&&age>=0&&age<Number(x.allocation_months)?Number(x.amount)/Number(x.allocation_months)*ratio:0)},0)
+    heavyNominal+=nominal
     const allocatedTotal=allocatedNormal+allocatedHeavy
     normal+=allocatedNormal;heavy+=allocatedHeavy;total+=allocatedTotal
     breakdown.push({
@@ -821,7 +846,7 @@ function costingAllocateOverheadForRange(expenses:any[],fromIso:string,toIso:str
       allocatedNormal,allocatedHeavy,allocatedTotal,
     })
   }
-  return {normal,heavy,total,breakdown}
+  return {normal,heavy,total,breakdown,heavyNominal,inflationComponent:heavy-heavyNominal}
 }
 
 const COSTING_OBSERVED_LOOKBACK_DAYS = 90
@@ -943,9 +968,11 @@ async function productAnalytics(user:AppUser,url:URL){
   // including wages, are already counted as monthly overhead below.
   const asOf = new Date().toISOString()
   const monthIndex = costingPersianMonthIndex(asOf)
-  const expenses = forecasting
-    ? costingExpensesForMonth(await costingReadExpenseRows(asOf), monthIndex)
-    : null
+  const expenseRows=await costingReadExpenseRows(asOf)
+  const expenses=forecasting?costingExpensesForMonth(expenseRows,monthIndex):null
+  const periodOverhead=costingAllocateOverheadForRange(expenseRows,`${from}T00:00:00+03:30`,`${to}T23:59:59.999+03:30`)
+  const periodGood=(performance.data||[]).reduce((sum:number,x:any)=>sum+n(x.produced_units),0)
+  const periodOverheadPerUnit=periodGood>0?periodOverhead.total/periodGood:null
   const capacity = forecasting ? Math.floor(COSTING_MONTH_SECONDS / cycleSeconds) : null
   const saleableFraction = 1 - defectPct / 100
   // Distribute the cost of unsuccessful cycles over saleable baskets.
@@ -967,8 +994,8 @@ async function productAnalytics(user:AppUser,url:URL){
     const netQty=sold-returned
     const netRevenue=n(x.net_revenue)
     const materialCost=n(c.material_cost)
-    const overheadCost=isForecastRow ? Number(forecastOverhead) : n(c.overhead_cost)
-    const productionCost=isForecastRow ? 0 : n(c.production_cost)
+    const overheadCost=isForecastRow ? Number(forecastOverhead) : periodOverheadPerUnit
+    const productionCost=0
     // Existing material-cost view already prices the raw/regrind mix. Do not
     // charge a second grinding amount unless a separate non-overlapping source
     // is implemented and audited.
@@ -979,9 +1006,7 @@ async function productAnalytics(user:AppUser,url:URL){
     // would charge recoverable material to saleable baskets a second time.
     // Unsuccessful cycles still consume capacity and increase overhead per good basket.
     const defectMaterialAllowance=0
-    const unitCost=isForecastRow
-      ? materialCost + overheadCost
-      : n(c.final_unit_cost)>0?n(c.final_unit_cost):null
+    const unitCost=c.material_cost==null||materialCost<=0||overheadCost===null?null:materialCost+overheadCost
     const unitProfit=unitCost===null?null:n(p.price)-unitCost
     const grossProfit=unitCost===null?null:netRevenue-(netQty*unitCost)
 
@@ -1033,7 +1058,7 @@ async function productAnalytics(user:AppUser,url:URL){
       ? (manualForecast
         ? 'سناریوی دستی مدیریت: ۲۶ روز کاری × ۲۳ ساعت مفید در روز، زمان تولید و نرخ معیوب واردشده توسط مدیر و همه هزینه‌های ثبت‌شده ماه شمسی جاری (شامل حقوق) به‌عنوان سربار. این حالت برای سناریوسازی است و داده واقعی تولید را جایگزین نمی‌کند.'
         : 'برآورد خودکار مدیریت: زمان متوسط مؤثر تولید از فاصله زمانی ثبت کانتر شروع این شیفت تا ثبت کانتر شروع شیفت بعد، به‌صورت وزنی بر تعداد تولید ناخالص در حداکثر ۹۰ روز اخیر محاسبه می‌شود؛ نرخ معیوب نیز از مجموع معیوب تقسیم بر مجموع تولید ناخالص همان سوابق واقعی به‌دست می‌آید. شیفت‌های با فاصله زمانی نامعتبر یا بیش از ۱۲ ساعت از محاسبه زمان حذف می‌شوند. ۲۶ روز کاری × ۲۳ ساعت مفید در روز و همه هزینه‌های ثبت‌شده ماه شمسی جاری (شامل حقوق) مبنای سربار ماهانه هستند. این خروجی برآورد مدیریتی است و بهای تاریخی حسابداری محسوب نمی‌شود.')
-      : 'بهای تمام‌شده از موتور استاندارد کارخانه محاسبه می‌شود: آخرین قیمت ماده مستقیم، سهم مواد آسیاب، هزینه تولید، سربار و ضایعات. این خروجی برای تصمیم‌گیری مدیریتی است و جایگزین ثبت حسابداری قطعی نیست.'
+      : 'برآورد مدیریتی: قیمت فعلی مواد + سربار تخصیص‌یافته بازه انتخابی تقسیم بر کل تولید سالم کارخانه در همان بازه؛ حقوق دوباره اضافه نمی‌شود. بدون تولید سالم بهای کامل نامشخص است. این برآورد بهای تاریخی حسابداری نیست.'
   })
 }
 
@@ -1086,14 +1111,16 @@ function removeBucketCost(x: CostBucket, qty: number, fallbackUnitCost: number):
 }
 
 async function fetchAllRows<T = any>(queryFactory: () => any, hardLimit = 50000): Promise<T[]> {
-  const pageSize = 1000
+  const pageSize = 500
   const rows: T[] = []
-  for (let start = 0; start < hardLimit; start += pageSize) {
+  for (let start = 0; start <= hardLimit;) {
     const { data, error } = await queryFactory().range(start, start + pageSize - 1)
     if (error) throw error
     const page = (data || []) as T[]
+    if (!page.length) return rows
+    if (rows.length+page.length>hardLimit) break
     rows.push(...page)
-    if (page.length < pageSize) return rows
+    start+=page.length
   }
   throw new Error(`Costing replay exceeded safety limit of ${hardLimit} rows`)
 }
@@ -1108,11 +1135,11 @@ async function operationalProfitLoss(fromIso: string, toIso: string) {
     fetchAllRows<any>(() => db.from('purchases').select('id,purchase_type,product_id,unit_price,purchased_at').lte('purchased_at', toIso).order('purchased_at',{ascending:true}).order('id',{ascending:true})),
     fetchAllRows<any>(() => db.from('grinding_records').select('id,labor_cost,ground_at').eq('is_voided',false).lte('ground_at', toIso).order('ground_at',{ascending:true}).order('id',{ascending:true})),
     fetchAllRows<any>(() => db.from('sale_returns').select('id,sale_id,returned_at').lte('returned_at', toIso).order('returned_at',{ascending:true}).order('id',{ascending:true})),
-    fetchAllRows<any>(() => db.from('v_final_product_standard_cost').select('product_id,material_cost')),
-    fetchAllRows<any>(() => db.from('products').select('id,weight_kg')),
-    fetchAllRows<any>(() => db.from('material_items').select('id,code')),
+    fetchAllRows<any>(() => db.from('v_final_product_standard_cost').select('product_id,material_cost').order('product_id')),
+    fetchAllRows<any>(() => db.from('products').select('id,weight_kg').order('id')),
+    fetchAllRows<any>(() => db.from('material_items').select('id,code').order('id')),
     costingReadExpenseRows(toIso),
-    fetchAllRows<any>(() => db.from('settlement_discounts').select('amount,created_at').gte('created_at',fromIso).lte('created_at',toIso).order('created_at',{ascending:true})),
+    fetchAllRows<any>(() => db.from('settlement_discounts').select('amount,created_at').gte('created_at',fromIso).lte('created_at',toIso).order('created_at',{ascending:true}).order('id')),
   ])
 
   const firstExactMaterialCost = new Map<string, number>()
@@ -1129,6 +1156,9 @@ async function operationalProfitLoss(fromIso: string, toIso: string) {
   const shiftScrap = new Map<string, { value:number; estimatedValue:number; estimatedQty:number; qty:number }>()
   let materialUnderflowQty = 0
 
+  const eventPriority=(x:any)=>['GRINDING_OUT','PRODUCTION_CONSUMPTION'].includes(x.transaction_type)?0:['GRINDING_IN','PRODUCTION_SCRAP'].includes(x.transaction_type)?2:1
+  // SQL already sorted precise timestamps; only reorder identical timestamp groups.
+  for(let i=0;i<materialTx.length;){let j=i+1;while(j<materialTx.length&&materialTx[j].occurred_at===materialTx[i].occurred_at&&materialTx[j].created_at===materialTx[i].created_at)j++;if(j-i>1)materialTx.splice(i,j-i,...materialTx.slice(i,j).sort((a,b)=>eventPriority(a)-eventPriority(b)));i=j}
   for (const x of materialTx) {
     const state = costBucket(materialStates, x.material_id)
     const qty = n(x.quantity_kg)
@@ -1252,20 +1282,20 @@ async function operationalProfitLoss(fromIso: string, toIso: string) {
     }
   }
 
-  const materialCogs = Math.max(0, saleCogs - returnCogs)
-  const estimatedCogs = Math.max(0, estimatedSaleCogs - estimatedReturnCogs)
-  const estimatedCogsQty=Math.max(0,estimatedSaleQty-estimatedReturnQty)
+  const materialCogs = saleCogs - returnCogs
+  const estimatedCogs = estimatedSaleCogs - estimatedReturnCogs
+  const estimatedCogsQty=estimatedSaleQty+estimatedReturnQty
   const overheadAllocation=costingAllocateOverheadForRange(expenseRows,fromIso,toIso)
   const settlementDiscounts = settlementRows.reduce((s:any,x:any)=>s+n(x.amount),0)
   const hasUnderflow = materialUnderflowQty > COST_EPS || finishedUnderflowQty > COST_EPS
-  const estimatedShare = materialCogs > COST_EPS ? Math.max(0,Math.min(1,estimatedCogs/materialCogs)) : 0
+  const estimatedShare = saleCogs+returnCogs > COST_EPS ? Math.max(0, Math.min(1, (estimatedSaleCogs+estimatedReturnCogs)/(saleCogs+returnCogs))) : 0
 
   return {
     materialCogs, saleCogs, returnCogs, estimatedCogs, estimatedCogsQty, estimatedShare,
     normalExpenses:overheadAllocation.normal,
     heavyExpensesAllocated:overheadAllocation.heavy,
     overheadAllocated:overheadAllocation.total,
-    overheadBreakdown:overheadAllocation.breakdown,
+    overheadBreakdown:overheadAllocation.breakdown,heavyNominal:overheadAllocation.heavyNominal,inflationComponent:overheadAllocation.inflationComponent,
     settlementDiscounts,
     inventoryAdjustmentLoss, estimatedAdjustmentLoss,
     costingConfidence: hasUnderflow ? 'REVIEW' : estimatedCogsQty > COST_EPS ? 'ESTIMATED' : 'HIGH',
@@ -1283,12 +1313,12 @@ async function dashboard(user: AppUser,url:URL) {
   const fromIso=`${from}T00:00:00+03:30`,toIso=`${to}T23:59:59.999+03:30`,endExclusive=`${to}T23:59:59.999+03:30`
   const recentSince=new Date(Date.now()-50*60*60*1000).toISOString()
   const [{data:prod,error:ep},{data:salesData,error:es},{data:returnsData,error:ert},{data:snapshot,error:ess},{data:acts,error:ea},{data:fin,error:ef},pnl] = await Promise.all([
-    db.from('v_production_summary').select('quantity,gross_quantity,defects,production_at').gte('production_at',fromIso).lte('production_at',toIso),
-    db.from('sales').select('subtotal,total_amount,sold_at').gte('sold_at',fromIso).lte('sold_at',toIso),
-    db.from('sale_returns').select('amount_reduction,returned_at').gte('returned_at',fromIso).lte('returned_at',toIso),
+    fullRows(()=>db.from('v_production_summary').select('quantity,gross_quantity,defects,production_at').gte('production_at',fromIso).lte('production_at',toIso).order('id',{ascending:true})),
+    fullRows(()=>db.from('sales').select('subtotal,total_amount,sold_at').gte('sold_at',fromIso).lte('sold_at',toIso).order('id',{ascending:true})),
+    fullRows(()=>db.from('sale_returns').select('amount_reduction,returned_at').gte('returned_at',fromIso).lte('returned_at',toIso).order('id',{ascending:true})),
     db.rpc('boostan_snapshot_at',{p_end:new Date(new Date(toIso).getTime()+1).toISOString()}),
     db.from('activity_logs').select('id,action,created_at,user_id,users(full_name)').gte('created_at',recentSince).order('created_at',{ascending:false}).limit(500),
-    db.from('financial_entries').select('direction,amount,cash_effect,occurred_at').eq('cash_effect',true).gte('occurred_at',fromIso).lte('occurred_at',toIso),
+    fullRows(()=>db.from('financial_entries').select('direction,amount,cash_effect,occurred_at').eq('cash_effect',true).gte('occurred_at',fromIso).lte('occurred_at',toIso).order('id',{ascending:true})),
     operationalProfitLoss(fromIso,toIso),
   ])
   if(ep||es||ert||ess||ea||ef)throw ep||es||ert||ess||ea||ef
@@ -1311,7 +1341,7 @@ async function dashboard(user: AppUser,url:URL) {
     profitLoss:{
       netSales:pnlNetSales,materialCogs:n(pnl.materialCogs),grossProfit,
       normalExpenses:n(pnl.normalExpenses),heavyExpensesAllocated:n(pnl.heavyExpensesAllocated),overheadAllocated:n(pnl.overheadAllocated),overheadBreakdown:pnl.overheadBreakdown,
-      inventoryAdjustmentLoss:n(pnl.inventoryAdjustmentLoss),operatingProfit,settlementDiscounts:n(pnl.settlementDiscounts),
+      heavyNominal:pnl.heavyNominal,inflationComponent:pnl.inflationComponent,nominalOperatingProfit:operatingProfit+n(pnl.inflationComponent),inventoryAdjustmentLoss:n(pnl.inventoryAdjustmentLoss),operatingProfit,settlementDiscounts:n(pnl.settlementDiscounts),
       saleCogs:n(pnl.saleCogs),returnCogs:n(pnl.returnCogs),estimatedCogs:n(pnl.estimatedCogs),estimatedCogsQty:n(pnl.estimatedCogsQty),estimatedShare:n(pnl.estimatedShare),
       costingConfidence:pnl.costingConfidence,
       materialUnderflowQty:n(pnl.materialUnderflowQty),finishedUnderflowQty:n(pnl.finishedUnderflowQty),
@@ -1335,22 +1365,22 @@ async function reports(path: string, user: AppUser, url: URL) {
   const type = m[1], from = url.searchParams.get('from'), to = url.searchParams.get('to')
   const productId=url.searchParams.get('productId')
   if(productId&&!/^[0-9a-f-]{36}$/i.test(productId))return fail('شناسه محصول معتبر نیست')
+  if((from&&!/^\d{4}-\d{2}-\d{2}$/.test(from))||(to&&!/^\d{4}-\d{2}-\d{2}$/.test(to))||(from&&to&&from>to))return fail('بازه گزارش معتبر نیست')
   const fromIso = from ? `${from}T00:00:00+03:30` : new Date(Date.now() - 30 * 86400000).toISOString()
-  const toIso = to ? `${to}T23:59:59+03:30` : new Date().toISOString()
+  const toIso = to ? `${to}T23:59:59.999+03:30` : new Date().toISOString()
   let rows: any[] = []
   if (type === 'production' || type === 'production-monthly' || type === 'operators') {
-    let query=db.from('v_production_summary').select('*').gte('production_at',fromIso).lte('production_at',toIso)
-    if(productId)query=query.eq('product_id',productId)
-    const {data,error}=await query;if(error)throw error
+    const data=await fetchAllRows(()=>{let query=db.from('v_production_summary').select('*').gte('production_at',fromIso).lte('production_at',toIso).order('id');if(productId)query=query.eq('product_id',productId);return query})
     if (type === 'operators') {
       const g = new Map<string, any>(); for (const x of data || []) { const k=x.operator_id; const a=g.get(k)||{operator:x.operator_name,total:0,defects:0}; a.total+=n(x.quantity); a.defects+=n(x.defects); g.set(k,a) } rows=[...g.values()]
     } else {
       const monthly = type.endsWith('monthly'); const g=new Map<string,number>(); for(const x of data||[]){const d=new Date(x.production_at);const key=monthly?new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit'}).format(d):new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);g.set(key,(g.get(key)||0)+n(x.quantity))} rows=[...g.entries()].map(([date,total])=>({date,total})).sort((a,b)=>String(b.date).localeCompare(String(a.date)))
     }
   } else if (type === 'sales' || type === 'sales-monthly') {
-    let saleQuery=db.from('v_sales_summary').select('*').gte('sold_at',fromIso).lte('sold_at',toIso)
-    if(productId){const{data:matches,error:em}=await db.from('sale_items').select('sale_id').eq('product_id',productId);if(em)throw em;const ids=[...new Set((matches||[]).map(x=>x.sale_id))];if(!ids.length)return json([]);saleQuery=saleQuery.in('id',ids)}
-    const{data,error}=await saleQuery;if(error)throw error;const monthly=type.endsWith('monthly');const g=new Map<string,number>();for(const x of data||[]){const d=new Date(x.sold_at);const key=monthly?new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit'}).format(d):new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);g.set(key,(g.get(key)||0)+n(x.net_total??x.total_amount))}rows=[...g.entries()].map(([date,total])=>({date,total})).sort((a,b)=>String(b.date).localeCompare(String(a.date)))
+    const endExclusive=to?new Date(Date.parse(`${to}T00:00:00+03:30`)+86400000).toISOString():new Date(Date.parse(toIso)+1).toISOString()
+    const {data,error}=await db.rpc('boostan_sales_period_report',{p_from:fromIso,p_to:endExclusive,p_product:productId||null,p_monthly:type.endsWith('monthly')})
+    if(error)throw error
+    rows=(data||[]).map((x:any)=>({date:x.period_key,total:n(x.total)}))
   } else if (type === 'inventory') {
     let inventoryQuery=db.from('v_inventory_stock').select('*').order('name');if(productId)inventoryQuery=inventoryQuery.eq('product_id',productId);const{data,error}=await inventoryQuery;if(error)throw error;rows=(data||[]).map(x=>({product:x.name,stock:n(x.stock),minimumStock:n(x.minimum_stock),price:n(x.price),stockValue:n(x.stock)*n(x.price)}))
   } else if (type === 'debtors') {
@@ -1359,7 +1389,7 @@ async function reports(path: string, user: AppUser, url: URL) {
   rows=rows.map(r=>Object.prototype.hasOwnProperty.call(r,'date')?{...r,date:jalaliReportDate(String(r.date))}:r)
   if (path.endsWith('/export/csv')) {
     const keys = rows[0] ? Object.keys(rows[0]) : []
-    const esc=(v:any)=>`"${String(v??'').replaceAll('"','""')}"`
+    const esc=(v:any)=>{let value=String(v??'');if(typeof v==='string'&&/^[\s]*[=+@-]|^[\t\r\n]/.test(value))value="'"+value;return `"${value.replaceAll('"','""')}"`}
     const csv='\uFEFF'+[keys.map(esc).join(','),...rows.map(r=>keys.map(k=>esc(r[k])).join(','))].join('\r\n')
     return new Response(csv,{status:200,headers:{...corsHeaders,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':`attachment; filename=${type}.csv`}})
   }
@@ -1374,16 +1404,16 @@ async function operationsLedger(user: AppUser, url: URL) {
   const entries:any[]=[]
   const push=(x:any)=>{const hay=`${x.type||''} ${x.title||''} ${x.detail||''} ${x.reason||''}`.toLowerCase();if((flow==='ALL'||x.flow===flow)&&(kind==='ALL'||x.type===kind)&&(!q||hay.includes(q)))entries.push(x)}
   const [prod,salesQ,pur,gr,exp,pay,ret,mat,fin,acts]=await Promise.all([
-    db.from('v_production_summary').select('*').gte('production_at',fromIso).lte('production_at',toIso).limit(1000),
-    db.from('v_sales_summary').select('*').gte('sold_at',fromIso).lte('sold_at',toIso).limit(1000),
-    db.from('purchases').select('*').gte('purchased_at',fromIso).lte('purchased_at',toIso).limit(1000),
-    db.from('grinding_records').select('*').eq('is_voided',false).gte('ground_at',fromIso).lte('ground_at',toIso).limit(1000),
-    db.from('expenses').select('*').gte('expense_date',fromIso).lte('expense_date',toIso).limit(1000),
-    db.from('payments').select('*,customers(name)').gte('paid_at',fromIso).lte('paid_at',toIso).limit(1000),
-    db.from('sale_returns').select('*').gte('returned_at',fromIso).lte('returned_at',toIso).limit(1000),
-    db.from('material_transactions').select('*,material_items(name)').gte('occurred_at',fromIso).lte('occurred_at',toIso).limit(1500),
-    db.from('financial_entries').select('*').gte('occurred_at',fromIso).lte('occurred_at',toIso).limit(1500),
-    db.from('activity_logs').select('*,users(full_name)').gte('created_at',fromIso).lte('created_at',toIso).limit(1000),
+    fullRows(()=>db.from('v_production_summary').select('*').gte('production_at',fromIso).lte('production_at',toIso).order('id')),
+    fullRows(()=>db.from('v_sales_summary').select('*').gte('sold_at',fromIso).lte('sold_at',toIso).order('id')),
+    fullRows(()=>db.from('purchases').select('*').gte('purchased_at',fromIso).lte('purchased_at',toIso).order('id')),
+    fullRows(()=>db.from('grinding_records').select('*').eq('is_voided',false).gte('ground_at',fromIso).lte('ground_at',toIso).order('id')),
+    fullRows(()=>db.from('expenses').select('*').gte('expense_date',fromIso).lte('expense_date',toIso).order('id')),
+    fullRows(()=>db.from('payments').select('*,customers(name)').gte('paid_at',fromIso).lte('paid_at',toIso).order('id')),
+    fullRows(()=>db.from('sale_returns').select('*').gte('returned_at',fromIso).lte('returned_at',toIso).order('id')),
+    fullRows(()=>db.from('material_transactions').select('*,material_items(name)').gte('occurred_at',fromIso).lte('occurred_at',toIso).order('id')),
+    fullRows(()=>db.from('financial_entries').select('*').gte('occurred_at',fromIso).lte('occurred_at',toIso).order('id')),
+    fullRows(()=>db.from('activity_logs').select('*,users(full_name)').gte('created_at',fromIso).lte('created_at',toIso).order('id')),
   ])
   for(const r of [prod,salesQ,pur,gr,exp,pay,ret,mat,fin,acts])if(r.error)throw r.error
   for(const x of prod.data||[])push({id:`P-${x.id}`,flow:'MATERIAL',type:'PRODUCTION',title:'تولید',detail:`${x.product_name}: سالم ${n(x.quantity)} / ناخالص ${n(x.gross_quantity)} / معیوب ${n(x.defects)}`,amount:null,quantity:n(x.quantity),occurredAt:x.production_at,reason:x.note||''})
@@ -1397,7 +1427,8 @@ async function operationsLedger(user: AppUser, url: URL) {
   for(const x of fin.data||[])push({id:`F-${x.id}`,flow:'FINANCIAL',type:x.entry_kind,title:x.direction==='IN'?'ورودی مالی':'خروجی مالی',detail:x.description||x.source_type,amount:n(x.amount),quantity:null,occurredAt:x.occurred_at,reason:x.cash_effect?'اثر نقدی':'تعهدی'})
   for(const x of acts.data||[])push({id:`I-${x.id}`,flow:'INFORMATION',type:x.action,title:'رویداد اطلاعاتی',detail:`${(x as any).users?.full_name||'-'} — ${x.entity_type}`,amount:null,quantity:null,occurredAt:x.created_at,reason:x.details?JSON.stringify(x.details):''})
   entries.sort((a,b)=>new Date(b.occurredAt).getTime()-new Date(a.occurredAt).getTime())
-  return json(entries.slice(0,2500))
+  if(entries.length>2500)return fail('بیش از ۲۵۰۰ رویداد مطابق فیلتر است؛ بازه را کوتاه‌تر یا نوع عملیات را محدود کنید',422)
+  return json(entries)
 }
 
 /** Read-only checks. These are alerts, not an accounting audit or an automatic correction. */
@@ -1468,7 +1499,8 @@ async function reconciliation(user:AppUser){
     for(const x of posts||[]){if(sourceType==='PAYMENT'&&x.entry_kind!=='CUSTOMER_RECEIPT')continue;const key=x.source_id;sums.set(key,(sums.get(key)||0)+n(x.amount))}
     for(const d of docs||[]){const expected=n(sourceType==='PURCHASE'?d.total_amount:sourceType==='GRINDING'?d.labor_cost:d.amount);if(expected<=0)continue;const actual=sums.get(d.id)||0;if(Math.abs(expected-actual)>0.01)warn('FINANCIAL','SOURCE_LEDGER_MISMATCH','مغایرت سند و ثبت مالی',`${table} — کد ${d.id.slice(0,8)}: سند ${expected} تومان؛ دفتر مالی ${actual} تومان.`,d.id)}
   }
-  return json({checkedAt:new Date().toISOString(),scope:'حداکثر ۱۰۰ سند اخیر از هر نوع در ۹۰ روز گذشته، مغایرت‌های موجودی جاری و شیفت‌های باز؛ این بررسی جایگزین حسابرسی کامل نیست.',warnings,counts:{MATERIAL:warnings.filter(x=>x.flow==='MATERIAL').length,FINANCIAL:warnings.filter(x=>x.flow==='FINANCIAL').length,INFORMATION:warnings.filter(x=>x.flow==='INFORMATION').length}})
+  const fullAudit=await db.rpc('boostan_full_audit_counts');if(fullAudit.error)throw fullAudit.error
+  return json({fullAudit:fullAudit.data,checkedAt:new Date().toISOString(),scope:'حداکثر ۱۰۰ سند اخیر از هر نوع در ۹۰ روز گذشته، مغایرت‌های موجودی جاری و شیفت‌های باز؛ این بررسی جایگزین حسابرسی کامل نیست.',warnings,counts:{MATERIAL:warnings.filter(x=>x.flow==='MATERIAL').length,FINANCIAL:warnings.filter(x=>x.flow==='FINANCIAL').length,INFORMATION:warnings.filter(x=>x.flow==='INFORMATION').length}})
 }
 
 async function handler(req: Request) {
@@ -1476,7 +1508,7 @@ async function handler(req: Request) {
   const url = new URL(req.url), path = normalizePath(url.pathname), method = req.method.toUpperCase()
   if (method === 'GET' && path === '/health') {
     const { error } = await db.from('factory_settings').select('key').limit(1)
-    return error ? fail('ارتباط با پایگاه داده برقرار نشد', 503, error.message) : json({ project: 'سامانه مدیریت کارخانه بوستان', version: '2.3-cloud', status: 'فعال', database: 'متصل', time: new Date().toISOString() })
+    return error ? fail('ارتباط با پایگاه داده برقرار نشد', 503, error.message) : json({ project: 'سامانه مدیریت کارخانه بوستان', version: '2.3-cloud-rc2', status: 'فعال', database: 'متصل', time: new Date().toISOString() })
   }
   if (method === 'POST' && path === '/auth/login') return login(req)
 
@@ -1492,8 +1524,9 @@ async function handler(req: Request) {
   const handlers = [products, customers]
   for (const h of handlers) { const r = await h(req, path, method, user, url); if (r) return r }
   const saleResult=await sales(req,path,method,user,url);if(saleResult)return saleResult
-  for (const h of [production, payments, inventory, materials, operations, users]) { const r = await h(req, path, method, user); if (r) return r }
-  const rr = await reports(path, user, url); if (rr) return rr
+  const routed = path.startsWith('/production') ? production : path.startsWith('/payments') ? payments : path.startsWith('/inventory') ? inventory : path.startsWith('/materials') ? materials : /^\/(purchases|grinding|expenses|returns|assets)(?:\/|$)/.test(path) ? operations : path.startsWith('/users') ? users : null
+  if(routed){if(routed!==production)manager(user);const r=await routed(req,path,method,user);if(r)return r}
+  if(path.startsWith('/reports/')){const rr=await reports(path,user,url);if(rr)return rr}
   if (method === 'GET' && path === '/activity') {
     manager(user); const { data,error }=await db.from('activity_logs').select('id,action,entity_type,entity_id,details,created_at,users(full_name)').order('created_at',{ascending:false}).limit(500);if(error)throw error;return json((data||[]).map((x:any)=>({id:x.id,action:x.action,entityType:x.entity_type,entityId:x.entity_id,details:x.details,createdAt:x.created_at,userName:x.users?.full_name||null})))
   }

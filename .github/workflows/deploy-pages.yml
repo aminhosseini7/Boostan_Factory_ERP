@@ -2,7 +2,7 @@ name: Deploy Boostan ERP Frontend
 
 on:
   push:
-    branches: [main, factory-v2-final]
+    branches: [factory-v2-final]
   workflow_dispatch:
 
 permissions:
@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/factory-v2-final'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -30,6 +31,8 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install
         run: npm ci
+      - name: Candidate tests
+        run: node --test tests/candidate/*.test.mjs
       - name: Build
         working-directory: frontend
         env:
