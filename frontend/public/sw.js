@@ -1,5 +1,5 @@
 /* Boostan static-asset cache: the ERP itself requires an internet connection. */
-const CACHE_NAME = 'boostan-static-v2-20261217-rc2-settled-summary';
+const CACHE_NAME = 'boostan-static-v2-20261218-payment-summary';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
