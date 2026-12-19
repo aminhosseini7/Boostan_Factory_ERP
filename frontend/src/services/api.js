@@ -5,7 +5,7 @@ const api=axios.create({
   timeout:20000
 });
 
-const protectedCreates=new Set(['/grinding','/purchases','/payments','/expenses','/returns','/assets']);
+const protectedCreates=new Set(['/grinding','/purchases','/payments','/collections/submit','/expenses','/returns','/assets']);
 const pendingCreates=new Map();
 function canonical(v){if(Array.isArray(v))return v.map(canonical);if(v&&typeof v==='object')return Object.fromEntries(Object.keys(v).sort().filter(k=>v[k]!==undefined).map(k=>[k,canonical(v[k])]));return v}
 api.interceptors.request.use(async c=>{

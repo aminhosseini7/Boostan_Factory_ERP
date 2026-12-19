@@ -1,0 +1,71 @@
+import {useEffect,useRef,useState} from 'react';
+import api from '../services/api';
+import {Page,ErrorBox,Empty} from '../components/Ui';
+import {formatToman} from '../utils/fa';
+import {formatJalaliDateTime} from '../utils/jalali';
+import {collectionMethodLabels,collectionStatusLabels} from '../utils/accessLabels';
+
+const kinds={SHIFT_START:'توضیحات شروع شیفت',SHIFT_END:'توضیحات پایان شیفت',SALE:'توضیحات فروش',COLLECTION:'درخواست وصول مطالبات'};
+export default function ManagerMessages(){
+  const [rows,setRows]=useState([]),[pending,setPending]=useState(false),[loading,setLoading]=useState(true),[hasMore,setHasMore]=useState(false);
+  const [error,setError]=useState(null),[ok,setOk]=useState(''),[busy,setBusy]=useState(null),[notes,setNotes]=useState({});
+  const seq=useRef(0),decisionLock=useRef(false);
+  async function load(onlyPending=pending,append=false){
+    const serial=++seq.current;setLoading(true);setError(null);
+    const last=append?rows.at(-1):null;
+    try{
+      const params={pending:onlyPending?'1':'0',...(last?{beforeAt:last.createdAt,beforeId:last.id}:{})};
+      const {data}=await api.get('/messages',{params});
+      if(serial!==seq.current)return;
+      setRows(v=>append?[...v,...data.filter(x=>!v.some(y=>y.id===x.id))]:data);
+      setHasMore(data.length===50);
+      const ids=data.filter(x=>!x.isRead).map(x=>x.id);
+      if(ids.length){
+        await api.post('/messages/read',{ids});
+        if(serial===seq.current)setRows(v=>v.map(x=>ids.includes(x.id)?{...x,isRead:true}:x));
+        window.dispatchEvent(new Event('boostan:messages-changed'));
+      }
+    }catch(e){if(serial===seq.current)setError(e)}
+    finally{if(serial===seq.current)setLoading(false)}
+  }
+  useEffect(()=>{load(false);return()=>{seq.current++}},[]);
+  function selectFilter(next){if(next===pending)return;setPending(next);setRows([]);setHasMore(false);setOk('');load(next)}
+  async function decide(x,decision){
+    if(decisionLock.current)return;
+    const c=x.collection;
+    if(!c||c.status!=='PENDING')return;
+    const prompt=decision==='APPROVED'?`تأیید وصول ${formatToman(c.amount)} و تخفیف ${formatToman(c.discountAmount)} برای ${c.customerName}؟ این عملیات مالی ثبت خواهد شد.`:'رد درخواست وصول؟ هیچ ثبت مالی انجام نمی‌شود.';
+    if(!window.confirm(prompt))return;
+    decisionLock.current=true;setBusy(c.id);setError(null);setOk('');
+    try{
+      await api.post(`/messages/collections/${c.id}/decision`,{decision,note:notes[c.id]||''});
+      setOk(decision==='APPROVED'?'وصول تأیید و در حساب مشتری ثبت شد.':'درخواست رد شد؛ ثبت مالی انجام نشد.');
+      setNotes(v=>({...v,[c.id]:''}));
+      await load(pending);
+    }catch(e){setError(e)}
+    finally{decisionLock.current=false;setBusy(null)}
+  }
+  return <Page title="پیام‌ها" actions={<button type="button" className="ghost small" disabled={loading||!!busy} onClick={()=>load()}>تازه‌سازی</button>}>
+    <div className="toolbar message-filters"><button type="button" className={!pending?'active-action':'ghost'} disabled={!!busy} onClick={()=>selectFilter(false)}>همه پیام‌ها</button><button type="button" className={pending?'active-action':'ghost'} disabled={!!busy} onClick={()=>selectFilter(true)}>وصول‌های در انتظار تأیید</button></div>
+    <ErrorBox error={error}/>{ok&&<div className="success" role="status">{ok}</div>}
+    {loading&&!rows.length?<Empty text="در حال دریافت پیام‌ها…"/>:!rows.length?<Empty text={pending?'درخواست در انتظار تأیید وجود ندارد.':'پیامی وجود ندارد.'}/>:rows.map(x=>{
+      const c=x.collection;
+      return <article className="panel manager-message" key={x.id}>
+        <div className="message-heading"><div><h3>{kinds[x.kind]||x.kind}</h3><div className="hint">{x.senderName} ({x.senderUsername}) — {formatJalaliDateTime(x.createdAt)}</div></div>{c&&<span className={'message-status '+c.status.toLowerCase()}>{collectionStatusLabels[c.status]||c.status}</span>}</div>
+        {c&&<div className="message-details">
+          <div>مشتری: <b>{c.customerName}</b></div><div>وجه دریافتی: <b>{formatToman(c.amount)}</b></div><div>تخفیف پیشنهادی: <b>{formatToman(c.discountAmount)}</b></div>
+          <div>روش پرداخت: <b>{collectionMethodLabels[c.paymentMethod]||c.paymentMethod}</b></div>
+          <div>مانده فعلی مشتری: <b>{c.currentBalance==null?'نامشخص':formatToman(c.currentBalance)}</b></div>
+        </div>}
+        {x.note&&<div className="message-note">{x.note}</div>}
+        {!c&&<div className="hint message-ref">شناسه عملیات: <bdi>{x.sourceId}</bdi></div>}
+        {c?.status==='PENDING'&&<div className="message-decision">
+          <label>توضیح بررسی (اختیاری)<textarea maxLength={2000} disabled={!!busy} value={notes[c.id]||''} onChange={e=>setNotes(v=>({...v,[c.id]:e.target.value}))}/></label>
+          <div className="toolbar"><button type="button" disabled={!!busy||loading} onClick={()=>decide(x,'APPROVED')}>{busy===c.id?'در حال بررسی…':'تأیید و ثبت وصول'}</button><button type="button" className="danger" disabled={!!busy||loading} onClick={()=>decide(x,'REJECTED')}>رد درخواست</button></div>
+        </div>}
+        {c&&c.status!=='PENDING'&&<p className="hint">بررسی: {c.decidedByName||'—'} — {c.decidedAt?formatJalaliDateTime(c.decidedAt):'—'}{c.decisionNote&&<> — {c.decisionNote}</>}</p>}
+      </article>
+    })}
+    {hasMore&&<button type="button" className="ghost" disabled={loading||!!busy} onClick={()=>load(pending,true)}>{loading?'در حال دریافت…':'پیام‌های قدیمی‌تر'}</button>}
+  </Page>
+}

@@ -8,7 +8,7 @@ export function normalizeDigits(value=''){
 export function toNumber(value){const n=Number(normalizeDigits(value));return Number.isFinite(n)?n:0}
 export function formatNumber(value,opts={maximumFractionDigits:2}){return Number(value||0).toLocaleString('fa-IR',opts)}
 export function formatToman(value){return `${formatNumber(value,{maximumFractionDigits:0})} تومان`}
-export const paymentLabel={CASH:'نقدی',CARD:'کارت / انتقال بانکی',CREDIT:'نسیه',MIXED:'نسیه'};
+export const paymentLabel={CASH:'نقدی',CARD:'کارت / انتقال بانکی',BANK_TRANSFER:'انتقال بانکی',CHECK:'چک',OTHER:'سایر',CREDIT:'نسیه',MIXED:'نسیه'};
 export const saleStatusLabel={ACTIVE:'فعال',PARTIAL_RETURN:'مرجوعی بخشی',PARTIALLY_RETURNED:'مرجوعی بخشی',RETURNED:'مرجوع‌شده',CANCELLED:'باطل‌شده'};
 export const shiftStatusLabel={ACTIVE:'در حال انجام',AWAITING_NEXT_COUNTER:'در انتظار کانتر شروع شیفت بعد',AWAITING_DEFECTS:'منتظر ثبت معیوب',FINALIZED:'نهایی‌شده'};
 export const txLabel={OPENING:'موجودی اولیه',PRODUCTION:'تولید',SALE:'فروش',SALE_RETURN:'مرجوعی فروش',ADJUSTMENT_IN:'اصلاح افزایشی خودکار',ADJUSTMENT_OUT:'اصلاح کاهشی خودکار',PURCHASE:'خرید',GRINDING_OUT:'خروج برای آسیاب',GRINDING_IN:'ورود مواد آسیاب‌شده',PRODUCTION_CONSUMPTION:'مصرف تولید',PRODUCTION_SCRAP:'ضایعات تولید'};

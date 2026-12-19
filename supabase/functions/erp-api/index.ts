@@ -2,7 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.95.0'
 import bcrypt from 'npm:bcryptjs@2.4.3'
 import jwt from 'npm:jsonwebtoken@9.0.2'
 
-type AppUser = { id: string; username: string; fullName: string; role: 'MANAGER' | 'OPERATOR' }
+type AppUser = { id: string; username: string; fullName: string; role: 'MANAGER' | 'OPERATOR' | 'SENIOR_OPERATOR' }
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -62,12 +62,33 @@ async function authUser(req: Request): Promise<AppUser> {
   }
   const { data, error } = await db.from('users').select('id,username,full_name,role,is_active').eq('id', payload.id).maybeSingle()
   if (error) throw error
-  if (!data || !data.is_active) throw Object.assign(new Error('User is inactive'), { status: 401 })
+  if (!data || !data.is_active || !isUserRole(data.role)) throw Object.assign(new Error('User is inactive'), { status: 401 })
   return { id: data.id, username: data.username, fullName: data.full_name, role: data.role }
 }
 
 function manager(user: AppUser) {
   if (user.role !== 'MANAGER') throw Object.assign(new Error('Manager access required'), { status: 403 })
+}
+function seniorOperator(user: AppUser) {
+  if (user.role !== 'SENIOR_OPERATOR') throw Object.assign(new Error('Senior operator access required'), {status:403})
+}
+function inventoryReader(user: AppUser) {
+  if (user.role !== 'MANAGER' && user.role !== 'SENIOR_OPERATOR') manager(user)
+}
+function isUserRole(role: any): role is AppUser['role'] {
+  return ['MANAGER','OPERATOR','SENIOR_OPERATOR'].includes(role)
+}
+function validUuid(x:any): x is string {
+  return typeof x==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x)
+}
+function validNote(x:any) {return x==null || (typeof x==='string' && x.length<=2000)}
+function parseCollectionAmount(x:any,optional=false): number | null {
+  if(optional&&(x==null||x===''))return 0
+  if(typeof x!=='string'&&typeof x!=='number')return null
+  const raw=normalizeDigits(x).trim()
+  if(!/^\d+$/.test(raw))return null
+  const value=Number(raw)
+  return Number.isSafeInteger(value)&&value>=0?value:null
 }
 
 async function body(req: Request) {
@@ -103,7 +124,7 @@ async function login(req: Request) {
   if(reservation.data!==true)return fail('تعداد تلاش ورود بیش از حد مجاز است؛ پس از ۱۵ دقیقه دوباره تلاش کنید',429)
   const { data, error } = await db.from('users').select('id,username,full_name,password_hash,role,is_active').eq('username', username).maybeSingle()
   if (error) throw error
-  if (!data || !data.is_active || !(await bcrypt.compare(password, data.password_hash))) return fail('نام کاربری یا رمز عبور اشتباه است', 401)
+  if (!data || !data.is_active || !isUserRole(data.role) || !(await bcrypt.compare(password, data.password_hash))) return fail('نام کاربری یا رمز عبور اشتباه است', 401)
   const user: AppUser = { id: data.id, username: data.username, fullName: data.full_name, role: data.role }
   const token = jwt.sign({ id: user.id, username: user.username, fullName: user.fullName, role: user.role }, jwtSecret(), { expiresIn: '7d' })
   await db.from('activity_logs').insert({ user_id: user.id, action: 'LOGIN', entity_type: 'USER', entity_id: user.id, details: { username } })
@@ -166,13 +187,19 @@ async function customers(req: Request, path: string, method: string, user: AppUs
   const id = path.match(/^\/customers\/([0-9a-f-]+)$/i)?.[1]
   if (method === 'GET' && path === '/customers') {
     const q = (url.searchParams.get('search') || '').trim()
-    let query = db.from('customers').select('*').order('is_active', { ascending: false }).order('name')
-    if (q) query = query.or(`name.ilike.%${q.replaceAll(',', '')}%,phone.ilike.%${q.replaceAll(',', '')}%`)
-    const { data, error } = await query; if (error) throw error
-    const {data: balances,error:balanceError}=await db.from('v_customer_balances').select('customer_id,balance');if(balanceError)throw balanceError
-    const balanceMap=new Map((balances||[]).map((x:any)=>[x.customer_id,n(x.balance)]))
-    const mapped=(data||[]).map(x=>({...mapCustomer(x),balance:balanceMap.get(x.id)||0,hasDebt:(balanceMap.get(x.id)||0)>0})).sort((a,b)=>b.balance-a.balance||a.name.localeCompare(b.name,'fa'))
-    return json(user.role==='MANAGER'?mapped:mapped.map(({balance,...rest})=>rest))
+    const data=await fetchAllRows(()=>{
+      let query=db.from('customers').select('*').order('is_active',{ascending:false}).order('name').order('id')
+      if(q)query=query.or(`name.ilike.%${q.replaceAll(',', '')}%,phone.ilike.%${q.replaceAll(',', '')}%`)
+      return query
+    })
+    if(user.role!=='MANAGER'){
+      const debtors=await fetchAllRows(()=>db.from('v_customer_balances').select('customer_id').gt('balance',0).order('customer_id'))
+      const ids=new Set(debtors.map(x=>x.customer_id))
+      return json(data.map(x=>({...mapCustomer(x),hasDebt:ids.has(x.id)})).sort((a,b)=>a.name.localeCompare(b.name,'fa')))
+    }
+    const balances=await fetchAllRows(()=>db.from('v_customer_balances').select('customer_id,balance').order('customer_id'))
+    const balanceMap=new Map(balances.map(x=>[x.customer_id,n(x.balance)]))
+    return json(data.map(x=>({...mapCustomer(x),balance:balanceMap.get(x.id)||0,hasDebt:(balanceMap.get(x.id)||0)>0})).sort((a,b)=>b.balance-a.balance||a.name.localeCompare(b.name,'fa')))
   }
   const manualMark = path.match(/^\/customers\/([0-9a-f-]{36})\/sales\/([0-9a-f-]{36})\/manual-mark$/i)
   if (method==='PATCH' && manualMark) {
@@ -275,13 +302,13 @@ async function production(req: Request, path: string, method: string, user: AppU
     const b = await body(req)
     if (!b.productId || b.counterStart === '' || b.counterStart == null) return fail('محصول و کانتر شروع الزامی است')
     if (!/^\d{7}$/.test(normalizeDigits(String(b.counterStart ?? '')))) return fail('کانتر دستگاه باید دقیقاً ۷ رقم باشد؛ صفرهای ابتدای عدد را نیز وارد کنید')
-    const { data, error } = await db.rpc('boostan_start_shift', { p_actor: user.id, p_product: b.productId, p_counter: n(b.counterStart), p_at: new Date().toISOString(), p_note: b.note || null }); if (error) throw error
+    const { data, error } = await db.rpc('boostan_start_shift_with_message', { p_actor: user.id, p_product: b.productId, p_counter: n(b.counterStart), p_at: new Date().toISOString(), p_note: b.note || null }); if (error) throw error
     return json(data, 201)
   }
   if (method === 'POST' && path === '/production/end') {
     const b = await body(req)
     if (b.defects === '' || b.defects == null || n(b.defects) < 0) return fail('تعداد معیوب معتبر نیست')
-    const { data, error } = await db.rpc('boostan_end_shift_with_cleaning', { p_actor: user.id, p_defects: n(b.defects), p_cleaning_done: Boolean(b.cleaningDone), p_at: new Date().toISOString(), p_note: b.note || null }); if (error) throw error
+    const { data, error } = await db.rpc('boostan_end_shift_with_message', { p_actor: user.id, p_defects: n(b.defects), p_cleaning_done: Boolean(b.cleaningDone), p_at: new Date().toISOString(), p_note: b.note || null }); if (error) throw error
     return json(data, 201)
   }
   return null
@@ -355,7 +382,7 @@ async function sales(req: Request, path: string, method: string, user: AppUser, 
     if(driverPhone&&!/^\d{11}$/.test(driverPhone))return fail('شماره تماس راننده باید ۱۱ رقم باشد')
     if(b.driverVehicle&& !/^\d{2} [آ-ی] \d{3} - \d{2}$/.test(normalizeDigits(String(b.driverVehicle)).replace(/[ي]/g,'ی').replace(/[ك]/g,'ک')))return fail('فرمت پلاک ایران معتبر نیست')
     if(b.duplicateOverride && user.role!=='MANAGER')return fail('تأیید فروش مشابه فقط توسط مدیر مجاز است',403)
-    const { data, error } = await db.rpc('boostan_create_sale', { p_payload: {...b,driverPhone,driverVehicle: b.driverVehicle?normalizeDigits(String(b.driverVehicle)).replace(/[ي]/g,'ی').replace(/[ك]/g,'ک'):null}, p_actor: user.id }); if (error) throw error
+    const { data, error } = await db.rpc('boostan_create_sale_with_message', { p_payload: {...b,driverPhone,driverVehicle: b.driverVehicle?normalizeDigits(String(b.driverVehicle)).replace(/[ي]/g,'ی').replace(/[ك]/g,'ک'):null}, p_actor: user.id }); if (error) throw error
     return json(data, 201)
   }
   if(method==='PUT' && id){
@@ -392,22 +419,76 @@ async function payments(req: Request, path: string, method: string, user: AppUse
   return null
 }
 
+// The request flow never calls the posting routine from an operator session.
+async function collectionRequests(req:Request,path:string,method:string,user:AppUser){
+  seniorOperator(user)
+  if(method==='GET'&&(path==='/collections/debtors'||path==='/collections/mine')){
+    const debtors=path==='/collections/debtors'
+    const {data,error}=await db.rpc(debtors?'boostan_collection_debtors':'boostan_my_collections',{p_actor:user.id})
+    if(error)throw error
+    return json((data||[]).map((x:any)=>debtors?{id:x.id,name:x.name,phone:x.phone}:{id:x.id,customerName:x.customerName,amount:x.amount,discountAmount:x.discountAmount,paymentMethod:x.paymentMethod,status:x.status,submittedAt:x.submittedAt}))
+  }
+  if(method==='POST'&&path==='/collections/submit'){
+    const b=await body(req),amount=parseCollectionAmount(b.amount),discount=parseCollectionAmount(b.discountAmount,true)
+    if(!validUuid(b.requestId)||!validUuid(b.customerId)||amount===null||discount===null||
+      !Number.isSafeInteger(amount+discount)||amount+discount<=0||
+      !['CASH','CARD','BANK_TRANSFER','CHECK','OTHER'].includes(b.paymentMethod)||!validNote(b.note))return fail('اطلاعات درخواست وصول معتبر نیست')
+    const {data,error}=await db.rpc('boostan_submit_collection',{p_actor:user.id,p_request:b.requestId,p_customer:b.customerId,p_amount:amount,p_discount:discount,p_method:b.paymentMethod,p_note:String(b.note||'').trim()})
+    if(error)throw error
+    // Explicit projection: even a future RPC result must not leak debt or other customer data.
+    return json({id:data.id,status:data.status},201)
+  }
+  return fail('مسیر API پیدا نشد',404)
+}
+async function managerMessages(req:Request,path:string,method:string,user:AppUser,url:URL){
+  manager(user)
+  if(method==='GET'&&path==='/messages/unread-count'){
+    const {data,error}=await db.rpc('boostan_message_count',{p_actor:user.id});if(error)throw error
+    return json({unreadCount:n(data)})
+  }
+  if(method==='GET'&&path==='/messages'){
+    const at=url.searchParams.get('beforeAt'),id=url.searchParams.get('beforeId')
+    if((at===null)!==(id===null)||(at!==null&&(!Number.isFinite(Date.parse(at))||!validUuid(id))))return fail('صفحه پیام معتبر نیست')
+    const {data,error}=await db.rpc('boostan_manager_messages',{p_actor:user.id,p_pending:url.searchParams.get('pending')==='1',p_before_at:at,p_before_id:id})
+    if(error)throw error;return json(data||[])
+  }
+  if(method==='POST'&&path==='/messages/read'){
+    const b=await body(req)
+    if(!Array.isArray(b.ids)||b.ids.length>50||!b.ids.every(validUuid))return fail('فهرست پیام معتبر نیست')
+    const {data,error}=await db.rpc('boostan_read_messages',{p_actor:user.id,p_ids:[...new Set(b.ids)]})
+    if(error)throw error;return json({unreadCount:n(data)})
+  }
+  const decision=path.match(/^\/messages\/collections\/([0-9a-f-]+)\/decision$/i)
+  if(method==='POST'&&decision){
+    const b=await body(req)
+    if(!validUuid(decision[1])||!['APPROVED','REJECTED'].includes(b.decision)||!validNote(b.note))return fail('تصمیم معتبر نیست')
+    const {data,error}=await db.rpc('boostan_decide_collection',{p_actor:user.id,p_request:decision[1],p_decision:b.decision,p_note:String(b.note||'').trim()})
+    if(error)throw error;return json(data)
+  }
+  return fail('مسیر API پیدا نشد',404)
+}
+
 async function inventory(req: Request, path: string, method: string, user: AppUser) {
   const movementId = path.match(/^\/inventory\/movement\/([0-9a-f-]+)$/i)?.[1]
   if (method === 'GET' && path === '/inventory') {
-    const { data, error } = await db.from('v_inventory_stock').select('*').order('name'); if (error) throw error
-    return json((data || []).map(x => ({ productId: x.product_id, code: x.code, name: x.name, unit: x.unit, price: n(x.price), minimumStock: n(x.minimum_stock), stock: n(x.stock), stockValue: n(x.stock) * n(x.price) })))
+    inventoryReader(user)
+    const fields=user.role==='MANAGER'?'*':'product_id,code,name,unit,minimum_stock,stock'
+    const data=await fetchAllRows(()=>db.from('v_inventory_stock').select(fields).order('name').order('product_id'))
+    return json(data.map(x=>({productId:x.product_id,code:x.code,name:x.name,unit:x.unit,minimumStock:n(x.minimum_stock),stock:n(x.stock),
+      ...(user.role==='MANAGER'?{price:n(x.price),stockValue:n(x.stock)*n(x.price)}:{})})))
   }
   if (method === 'GET' && path === '/inventory/low-stock') {
+    manager(user)
     const { data, error } = await db.from('v_inventory_stock').select('*').order('name'); if (error) throw error
     return json((data || []).filter(x => n(x.stock) <= n(x.minimum_stock)).map(x => ({ productId: x.product_id, code: x.code, name: x.name, unit: x.unit, minimumStock: n(x.minimum_stock), stock: n(x.stock) })))
   }
   if (method === 'GET' && movementId) {
+    manager(user)
     const { data, error } = await db.from('inventory_transactions').select('id,product_id,transaction_type,quantity,reference_type,reference_id,occurred_at,note,users(full_name),products(name)').eq('product_id', movementId).order('occurred_at', { ascending: false }).limit(1000); if (error) throw error
     return json((data || []).map((x: any) => ({ id: x.id, productId: x.product_id, productName: x.products?.name, transactionType: x.transaction_type, quantity: n(x.quantity), referenceType: x.reference_type, referenceId: x.reference_id, occurredAt: x.occurred_at, note: x.note, operatorName: x.users?.full_name })))
   }
   if(method==='POST' && path==='/inventory/estimate'){
-    manager(user);const b=await body(req)
+    inventoryReader(user);const b=await body(req)
     const raw=normalizeDigits(String(b.counter ?? ''))
     if(!/^\d{7}$/.test(raw))return fail('کانتر باید دقیقاً هفت رقم باشد')
     const defective=Number(normalizeDigits(b.defects ?? '0'))
@@ -453,11 +534,12 @@ async function inventory(req: Request, path: string, method: string, user: AppUs
 
 
 async function materials(req: Request, path: string, method: string, user: AppUser) {
-  manager(user)
   if (method === 'GET' && path === '/materials') {
-    const {data,error}=await db.from('v_material_stock').select('*').order('material_type').order('name');if(error)throw error
-    return json((data||[]).map(x=>({materialId:x.material_id,code:x.code,name:x.name,materialType:x.material_type,unit:x.unit,minimumStockKg:n(x.minimum_stock_kg),stockKg:n(x.stock_kg),isActive:x.is_active})))
+    inventoryReader(user)
+    const data=await fetchAllRows(()=>db.from('v_material_stock').select('material_id,code,name,material_type,unit,minimum_stock_kg,stock_kg,is_active').order('material_type').order('name').order('material_id'))
+    return json(data.map(x=>({materialId:x.material_id,code:x.code,name:x.name,materialType:x.material_type,unit:x.unit,minimumStockKg:n(x.minimum_stock_kg),stockKg:n(x.stock_kg),isActive:x.is_active})))
   }
+  manager(user)
   const movementId=path.match(/^\/materials\/([0-9a-f-]+)\/movement$/i)?.[1]
   if(method==='GET'&&movementId){
     const {data,error}=await db.from('material_transactions').select('id,material_id,transaction_type,quantity_kg,unit_cost,reference_type,reference_id,occurred_at,note,users(full_name)').eq('material_id',movementId).order('occurred_at',{ascending:false}).limit(1000);if(error)throw error
@@ -672,19 +754,24 @@ async function users(req: Request, path: string, method: string, user: AppUser) 
     return json((data || []).map(x => ({ id: x.id, username: x.username, fullName: x.full_name, role: x.role, isActive: x.is_active, createdAt: x.created_at })))
   }
   if (method === 'POST' && path === '/users') {
-    const b = await body(req); const username = String(b.username || '').trim(), fullName = String(b.fullName || '').trim(), password = String(b.password || ''), role = b.role === 'MANAGER' ? 'MANAGER' : 'OPERATOR'
+    const b = await body(req); const username = String(b.username || '').trim(), fullName = String(b.fullName || '').trim(), password = String(b.password || ''), role = b.role ?? 'OPERATOR'
+    if(!isUserRole(role))return fail('نقش کاربر معتبر نیست')
     if (username.length < 3 || fullName.length < 2 || password.length < 4) return fail('اطلاعات کاربر معتبر نیست')
     const hash = await bcrypt.hash(password, 10)
     const { data, error } = await db.from('users').insert({ username, full_name: fullName, password_hash: hash, role }).select('id,username,full_name,role,is_active,created_at').single(); if (error) throw error
     await db.from('activity_logs').insert({ user_id: user.id, action: 'CREATE_USER', entity_type: 'USER', entity_id: data.id, details: { username, role } })
     return json({ id: data.id, username: data.username, fullName: data.full_name, role: data.role, isActive: data.is_active, createdAt: data.created_at }, 201)
   }
-  const id = path.match(/^\/users\/([0-9a-f-]+)\/active$/i)?.[1]
-  if (method === 'PATCH' && id) {
-    const b = await body(req); if (id === user.id && b.isActive === false) return fail('نمی‌توانید حساب مدیر فعلی را غیرفعال کنید')
-    const { data, error } = await db.from('users').update({ is_active: !!b.isActive, updated_at: new Date().toISOString() }).eq('id', id).select('id,username,full_name,role,is_active').maybeSingle(); if (error) throw error
-    if (!data) return fail('کاربر پیدا نشد', 404)
-    return json({ id: data.id, username: data.username, fullName: data.full_name, role: data.role, isActive: data.is_active })
+  const change = path.match(/^\/users\/([0-9a-f-]+)\/(active|role)$/i)
+  if(method==='PATCH' && change){
+    const id=change[1],field=change[2],b=await body(req)
+    if(!validUuid(id))return fail('کاربر معتبر نیست')
+    if(field==='active'&&typeof b.isActive!=='boolean')return fail('وضعیت کاربر معتبر نیست')
+    if(field==='role'&&!isUserRole(b.role))return fail('نقش کاربر معتبر نیست')
+    if(id.toLowerCase()===user.id.toLowerCase()&&((field==='active'&&!b.isActive)||(field==='role'&&b.role!=='MANAGER')))return fail('نقش یا وضعیت مدیر فعلی قابل محدودسازی نیست')
+    const {data,error}=await db.rpc('boostan_edit_user_access',{p_actor:user.id,p_target:id,p_role:field==='role'?b.role:null,p_active:field==='active'?b.isActive:null})
+    if(error)throw error
+    return json(data)
   }
   return null
 }
@@ -1514,6 +1601,8 @@ async function handler(req: Request) {
 
   const user = await authUser(req)
   if (method === 'GET' && path === '/auth/me') return json(user)
+  if(path.startsWith('/collections/'))return collectionRequests(req,path,method,user)
+  if(path==='/messages'||path.startsWith('/messages/'))return managerMessages(req,path,method,user,url)
   if (method === 'GET' && path === '/dashboard') return dashboard(user,url)
   if (method === 'GET' && path === '/products/analytics') return productAnalytics(user,url)
   if (method === 'GET' && path === '/current-status') return currentStatus(user)
@@ -1525,7 +1614,12 @@ async function handler(req: Request) {
   for (const h of handlers) { const r = await h(req, path, method, user, url); if (r) return r }
   const saleResult=await sales(req,path,method,user,url);if(saleResult)return saleResult
   const routed = path.startsWith('/production') ? production : path.startsWith('/payments') ? payments : path.startsWith('/inventory') ? inventory : path.startsWith('/materials') ? materials : /^\/(purchases|grinding|expenses|returns|assets)(?:\/|$)/.test(path) ? operations : path.startsWith('/users') ? users : null
-  if(routed){if(routed!==production)manager(user);const r=await routed(req,path,method,user);if(r)return r}
+  if(routed){
+    const readInventory=(method==='GET'&&(path==='/inventory'||path==='/materials'))||(method==='POST'&&path==='/inventory/estimate')
+    if(readInventory)inventoryReader(user)
+    else if(routed!==production)manager(user)
+    const r=await routed(req,path,method,user);if(r)return r
+  }
   if(path.startsWith('/reports/')){const rr=await reports(path,user,url);if(rr)return rr}
   if (method === 'GET' && path === '/activity') {
     manager(user); const { data,error }=await db.from('activity_logs').select('id,action,entity_type,entity_id,details,created_at,users(full_name)').order('created_at',{ascending:false}).limit(500);if(error)throw error;return json((data||[]).map((x:any)=>({id:x.id,action:x.action,entityType:x.entity_type,entityId:x.entity_id,details:x.details,createdAt:x.created_at,userName:x.users?.full_name||null})))
@@ -1538,8 +1632,8 @@ export default {
     try { return await handler(req) }
     catch (e: any) {
       console.error(e)
-      const raw = String(e?.message || 'خطای غیرمنتظره در سرور'); const translations:any={ 'Authentication required':'برای ادامه وارد حساب کاربری شوید','Session expired or invalid':'نشست شما منقضی شده است؛ دوباره وارد شوید','User is inactive':'حساب کاربری غیرفعال است','Manager access required':'این بخش فقط برای مدیر قابل دسترسی است','Insufficient stock':'موجودی ثبت‌شده کافی نیست','Grindable scrap stock is insufficient. Correct material inventory first.':'موجودی ثبت‌شده ضایعات کافی نیست'}; const msg = translations[raw] || raw
-      const status = Number(e?.status || (msg.toLowerCase().includes('duplicate') ? 409 : 400))
+      const raw = String(e?.message || 'خطای غیرمنتظره در سرور'); const translations:any={ 'Authentication required':'برای ادامه وارد حساب کاربری شوید','Session expired or invalid':'نشست شما منقضی شده است؛ دوباره وارد شوید','User is inactive':'حساب کاربری غیرفعال است','Manager access required':'این بخش فقط برای مدیر قابل دسترسی است','Senior operator access required':'این بخش فقط برای اپراتور ارشد قابل دسترسی است','Insufficient stock':'موجودی ثبت‌شده کافی نیست','Grindable scrap stock is insufficient. Correct material inventory first.':'موجودی ثبت‌شده ضایعات کافی نیست'}; const msg = translations[raw] || raw
+      const status = Number(e?.status || (e?.code==='42501'?403:msg.toLowerCase().includes('duplicate') ? 409 : 400))
       return fail(msg, status)
     }
   },

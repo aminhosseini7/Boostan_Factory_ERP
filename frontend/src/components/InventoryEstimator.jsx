@@ -5,7 +5,7 @@ export default function InventoryEstimator(){
  async function calculate(e){e.preventDefault();setResult(null);setError('');if(!/^\d{7}$/.test(String(counter))){setError('کانتر باید دقیقاً ۷ رقم باشد؛ صفرهای ابتدا را وارد کنید.');return}
  try{setBusy(true);setResult((await api.post('/inventory/estimate',{counter,defects})).data)}catch(err){setError(err.response?.data?.message||err.message)}finally{setBusy(false)}}
  return <form className="panel form-grid" onSubmit={calculate}><h3 className="wide">محاسبه‌گر موجودی لحظه‌ای (فقط نمایش)</h3>
- <p className="hint wide">هنگام شیفت باز، مدیر کانتر فعلی و تعداد معیوب مشاهده‌شده از شروع همان شیفت را وارد کند. این محاسبه هیچ تغییری در کانتر ثبت‌شده یا موجودی قطعی ایجاد نمی‌کند.</p>
+ <p className="hint wide">هنگام شیفت باز، کانتر فعلی و تعداد معیوب مشاهده‌شده از شروع همان شیفت را وارد کنید. این محاسبه هیچ تغییری در کانتر ثبت‌شده یا موجودی قطعی ایجاد نمی‌کند.</p>
  <label>کانتر فعلی دستگاه (۷ رقم)<NumericInput required inputMode="numeric" value={counter} onChange={e=>setCounter(e.target.value)}/></label>
  <label>معیوب مشاهده‌شده از شروع شیفت<NumericInput required inputMode="numeric" value={defects} onChange={e=>setDefects(e.target.value)}/></label>
  <button disabled={busy}>{busy?'در حال بررسی…':'محاسبه موجودی همین لحظه'}</button>
