@@ -1,5 +1,5 @@
 /* Boostan static-asset cache: the ERP itself requires an internet connection. */
-const CACHE_NAME = 'boostan-static-v2-20261220-workforce-ui2';
+const CACHE_NAME = 'boostan-static-v2-20261220-workforce-ui3';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {

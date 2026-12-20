@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {Link} from 'react-router-dom';
 import api from '../services/api';
 import JalaliDateInput from '../components/JalaliDateInput';
 import NumericInput from '../components/NumericInput';
@@ -48,7 +49,7 @@ export default function Workforce(){
  function saveFinish(e){e.preventDefault();if(!finish)return;if(!window.confirm('معیوب این شیفت به نام مسئول اصلی ثبت شود؟ اگر کانتر پایان ثبت شده باشد، تولید نهایی می‌شود.'))return;
  run(async()=>{await api.post('/workforce/finish',{runId:finish.id,defects:finish.defects,note:finish.note});setFinish(null)},'پایان شیفت با ثبت علت و حفظ مسئول اصلی تکمیل شد.')
  }
- return <Page title="مدیریت کارکنان و شیفت‌ها">
+ return <Page title="مدیریت کارکنان و شیفت‌ها" actions={<Link className="ghost users-workforce-link" to="/users">بازگشت به کاربران</Link>}>
  <div className="toolbar message-filters">{[['assign','مسئولیت و جانشینی'],['schedule','تعریف شیفت، ساعت و نظافت'],['open','شیفت‌های باز'],['history','تاریخچه']].map(([k,v])=><button key={k} type="button" disabled={busy} className={tab===k?'active-action':'ghost'} onClick={()=>openTab(k)}>{v}</button>)}</div>
  <ErrorBox error={error}/>{ok&&<div className="success">{ok}</div>}
  <div className="panel form-grid"><JalaliDateInput label={tab==='schedule'?'تاریخ اثر برنامه (از فردا)':'تاریخ عملیاتی نمایش'} value={preview} onChange={setPreview}/><button disabled={busy||loading} type="button" onClick={()=>load()}>نمایش برنامه این تاریخ</button><p className="wide hint">تاریخ عملیاتی شیفت شب، تاریخ شروع آن است؛ حتی اگر پایان بعد از نیمه‌شب باشد.</p></div>

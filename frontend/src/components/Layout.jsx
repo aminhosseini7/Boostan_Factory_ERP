@@ -20,7 +20,7 @@ export default function Layout(){
   },[isManager,user?.id]);
   const importantItems=[['/','داشبورد'],['/sales','فروش'],['/production','تولید و شیفت‌ها']];
   const managerItems=[['/customers','مشتریان نسیه / وصول مطالبات'],['/purchases','خریدها'],['/grinding','آسیاب'],['/inventory','انبار']];
-  const moreItems=[['/expenses','هزینه‌ها'],['/returns','مرجوعی / ابطال'],['/reports','گزارش‌ها و سود'],['/operations-ledger','دیتابیس / دفتر کل'],['/products','محصولات'],['/workforce','مدیریت کارکنان و شیفت‌ها'],['/users','کاربران']];
+  const moreItems=[['/expenses','هزینه‌ها'],['/returns','مرجوعی / ابطال'],['/reports','گزارش‌ها و سود'],['/operations-ledger','دیتابیس / دفتر کل'],['/products','محصولات'],['/users','کاربران']];
   const operatorItems=[['/operator','پنل عملیات'],['/operator-requests','درخواست‌های من'],...(isSeniorOperator?[['/inventory','انبار'],['/senior-collections','وصول مطالبات']]:[])];
   const navItem=([to,label])=><NavLink key={to} to={to} end={to==='/'}>{label}</NavLink>;
   return <div className="app-shell"><aside className="sidebar">
