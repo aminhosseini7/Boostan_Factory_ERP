@@ -2,10 +2,11 @@ import {useEffect,useRef,useState} from 'react';
 import api from '../services/api';
 import {Page,ErrorBox,Empty} from '../components/Ui';
 import {formatToman} from '../utils/fa';
-import {formatJalaliDateTime} from '../utils/jalali';
+import {formatGregorianDateString,formatJalaliDateTime} from '../utils/jalali';
 import {collectionMethodLabels,collectionStatusLabels} from '../utils/accessLabels';
 
-const kinds={SHIFT_START:'توضیحات شروع شیفت',SHIFT_END:'توضیحات پایان شیفت',SALE:'توضیحات فروش',COLLECTION:'درخواست وصول مطالبات'};
+import {requestTypes,requestStatuses} from '../utils/workforceLabels';
+const kinds={EMPLOYEE_REQUEST:'درخواست کارمند',SHIFT_START:'توضیحات شروع شیفت',SHIFT_END:'توضیحات پایان شیفت',SALE:'توضیحات فروش',COLLECTION:'درخواست وصول مطالبات'};
 export default function ManagerMessages(){
   const [rows,setRows]=useState([]),[pending,setPending]=useState(false),[loading,setLoading]=useState(true),[hasMore,setHasMore]=useState(false);
   const [error,setError]=useState(null),[ok,setOk]=useState(''),[busy,setBusy]=useState(null),[notes,setNotes]=useState({});
@@ -32,37 +33,45 @@ export default function ManagerMessages(){
   function selectFilter(next){if(next===pending)return;setPending(next);setRows([]);setHasMore(false);setOk('');load(next)}
   async function decide(x,decision){
     if(decisionLock.current)return;
-    const c=x.collection;
+    const c=x.collection||x.employeeRequest;
+    const employee=!!x.employeeRequest;
     if(!c||c.status!=='PENDING')return;
-    const prompt=decision==='APPROVED'?`تأیید وصول ${formatToman(c.amount)} و تخفیف ${formatToman(c.discountAmount)} برای ${c.customerName}؟ این عملیات مالی ثبت خواهد شد.`:'رد درخواست وصول؟ هیچ ثبت مالی انجام نمی‌شود.';
+    const prompt=employee?(decision==='APPROVED'?'درخواست کارمند تأیید شود؟ هیچ تغییر خودکار مالی یا برنامه کاری انجام نمی‌شود.':'درخواست کارمند رد شود؟'):decision==='APPROVED'?`تأیید وصول ${formatToman(c.amount)} و تخفیف ${formatToman(c.discountAmount)} برای ${c.customerName}؟ این عملیات مالی ثبت خواهد شد.`:'رد درخواست وصول؟ هیچ ثبت مالی انجام نمی‌شود.';
     if(!window.confirm(prompt))return;
     decisionLock.current=true;setBusy(c.id);setError(null);setOk('');
     try{
-      await api.post(`/messages/collections/${c.id}/decision`,{decision,note:notes[c.id]||''});
-      setOk(decision==='APPROVED'?'وصول تأیید و در حساب مشتری ثبت شد.':'درخواست رد شد؛ ثبت مالی انجام نشد.');
+      await api.post(`/messages/${employee?'employee-requests':'collections'}/${c.id}/decision`,{decision,note:notes[c.id]||''});
+      setOk(employee?'نتیجه بررسی درخواست ثبت شد.':decision==='APPROVED'?'وصول تأیید و در حساب مشتری ثبت شد.':'درخواست رد شد؛ ثبت مالی انجام نشد.');
       setNotes(v=>({...v,[c.id]:''}));
       await load(pending);
     }catch(e){setError(e)}
     finally{decisionLock.current=false;setBusy(null)}
   }
   return <Page title="پیام‌ها" actions={<button type="button" className="ghost small" disabled={loading||!!busy} onClick={()=>load()}>تازه‌سازی</button>}>
-    <div className="toolbar message-filters"><button type="button" className={!pending?'active-action':'ghost'} disabled={!!busy} onClick={()=>selectFilter(false)}>همه پیام‌ها</button><button type="button" className={pending?'active-action':'ghost'} disabled={!!busy} onClick={()=>selectFilter(true)}>وصول‌های در انتظار تأیید</button></div>
+    <div className="toolbar message-filters"><button type="button" className={!pending?'active-action':'ghost'} disabled={!!busy} onClick={()=>selectFilter(false)}>همه پیام‌ها</button><button type="button" className={pending?'active-action':'ghost'} disabled={!!busy} onClick={()=>selectFilter(true)}>درخواست‌های در انتظار بررسی</button></div>
     <ErrorBox error={error}/>{ok&&<div className="success" role="status">{ok}</div>}
-    {loading&&!rows.length?<Empty text="در حال دریافت پیام‌ها…"/>:!rows.length?<Empty text={pending?'درخواست در انتظار تأیید وجود ندارد.':'پیامی وجود ندارد.'}/>:rows.map(x=>{
-      const c=x.collection;
+    {loading&&!rows.length?<Empty text="در حال دریافت پیام‌ها…"/>:!rows.length?<Empty text={pending?'درخواست در انتظار بررسی وجود ندارد.':'پیامی وجود ندارد.'}/>:rows.map(x=>{
+      const c=x.collection,e=x.employeeRequest;
       return <article className="panel manager-message" key={x.id}>
-        <div className="message-heading"><div><h3>{kinds[x.kind]||x.kind}</h3><div className="hint">{x.senderName} ({x.senderUsername}) — {formatJalaliDateTime(x.createdAt)}</div></div>{c&&<span className={'message-status '+c.status.toLowerCase()}>{collectionStatusLabels[c.status]||c.status}</span>}</div>
+        <div className="message-heading"><div><h3>{kinds[x.kind]||x.kind}</h3><div className="hint">{x.senderName} ({x.senderUsername}) — {formatJalaliDateTime(x.createdAt)}</div></div>{(c||e)&&<span className={'message-status '+(c||e).status.toLowerCase()}>{e?requestStatuses[e.status]:collectionStatusLabels[c.status]||c.status}</span>}</div>
         {c&&<div className="message-details">
           <div>مشتری: <b>{c.customerName}</b></div><div>وجه دریافتی: <b>{formatToman(c.amount)}</b></div><div>تخفیف پیشنهادی: <b>{formatToman(c.discountAmount)}</b></div>
           <div>روش پرداخت: <b>{collectionMethodLabels[c.paymentMethod]||c.paymentMethod}</b></div>
           <div>مانده فعلی مشتری: <b>{c.currentBalance==null?'نامشخص':formatToman(c.currentBalance)}</b></div>
         </div>}
+        {e&&<div className="message-details"><div>نوع: <b>{requestTypes[e.type]||e.type}</b></div>{e.from&&<div>بازه: {formatGregorianDateString(e.from)} تا {formatGregorianDateString(e.to)}</div>}</div>}
         {x.note&&<div className="message-note">{x.note}</div>}
-        {!c&&<div className="hint message-ref">شناسه عملیات: <bdi>{x.sourceId}</bdi></div>}
+        {!c&&!e&&<div className="hint message-ref">شناسه عملیات: <bdi>{x.sourceId}</bdi></div>}
         {c?.status==='PENDING'&&<div className="message-decision">
           <label>توضیح بررسی (اختیاری)<textarea maxLength={2000} disabled={!!busy} value={notes[c.id]||''} onChange={e=>setNotes(v=>({...v,[c.id]:e.target.value}))}/></label>
           <div className="toolbar"><button type="button" disabled={!!busy||loading} onClick={()=>decide(x,'APPROVED')}>{busy===c.id?'در حال بررسی…':'تأیید و ثبت وصول'}</button><button type="button" className="danger" disabled={!!busy||loading} onClick={()=>decide(x,'REJECTED')}>رد درخواست</button></div>
         </div>}
+        {e?.status==='PENDING'&&<div className="message-decision">
+          <label>پاسخ مدیر (اختیاری)<textarea maxLength={2000} disabled={!!busy} value={notes[e.id]||''} onChange={x=>setNotes(v=>({...v,[e.id]:x.target.value}))}/></label>
+          <div className="toolbar"><button type="button" disabled={!!busy||loading} onClick={()=>decide(x,'APPROVED')}>تأیید درخواست</button><button type="button" className="danger" disabled={!!busy||loading} onClick={()=>decide(x,'REJECTED')}>رد درخواست</button></div>
+          <p className="hint">تأیید این درخواست به‌تنهایی شیفت، مانده، حقوق یا موجودی را تغییر نمی‌دهد.</p>
+        </div>}
+        {e&&e.status!=='PENDING'&&<p className="hint">بررسی: {e.decidedByName||'—'} — {e.decidedAt?formatJalaliDateTime(e.decidedAt):'—'}{e.decisionNote&&<> — {e.decisionNote}</>}</p>}
         {c&&c.status!=='PENDING'&&<p className="hint">بررسی: {c.decidedByName||'—'} — {c.decidedAt?formatJalaliDateTime(c.decidedAt):'—'}{c.decisionNote&&<> — {c.decisionNote}</>}</p>}
       </article>
     })}

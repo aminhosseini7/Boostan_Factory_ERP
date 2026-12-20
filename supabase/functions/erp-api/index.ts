@@ -308,6 +308,11 @@ async function production(req: Request, path: string, method: string, user: AppU
   if (method === 'POST' && path === '/production/end') {
     const b = await body(req)
     if (b.defects === '' || b.defects == null || n(b.defects) < 0) return fail('تعداد معیوب معتبر نیست')
+    if(b.runId!=null){
+      const defects=parseCollectionAmount(b.defects)
+      if(!validUuid(b.runId)||defects===null||!validNote(b.note))return fail('شیفت یا تعداد معیوب معتبر نیست')
+      const {data,error}=await db.rpc('boostan_finish_selected_run',{p_actor:user.id,p_run:b.runId,p_defects:defects,p_cleaning_done:Boolean(b.cleaningDone),p_note:b.note||null});if(error)throw error;return json(data,201)
+    }
     const { data, error } = await db.rpc('boostan_end_shift_with_message', { p_actor: user.id, p_defects: n(b.defects), p_cleaning_done: Boolean(b.cleaningDone), p_at: new Date().toISOString(), p_note: b.note || null }); if (error) throw error
     return json(data, 201)
   }
@@ -440,6 +445,67 @@ async function collectionRequests(req:Request,path:string,method:string,user:App
   }
   return fail('مسیر API پیدا نشد',404)
 }
+// Workforce planning is manager-only; operator self-service reveals only own work.
+function validWorkDate(value:any):value is string {
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false
+  const d=new Date(value+'T00:00:00Z')
+  return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value
+}
+function opOnly(user:AppUser){if(!['OPERATOR','SENIOR_OPERATOR'].includes(user.role))throw Object.assign(new Error('Operator access required'),{status:403})}
+const employeeRequestTypes=['LEAVE','SHIFT_CHANGE','SHIFT_SWAP','SALARY_ADVANCE','MAINTENANCE','SUGGESTION','OTHER']
+async function workforce(req:Request,path:string,method:string,user:AppUser,url:URL){
+  if(path==='/workforce/mine'&&method==='GET'){
+    opOnly(user);const {data,error}=await db.rpc('boostan_my_work_plan',{p_actor:user.id});if(error)throw error;return json(data)
+  }
+  if(path==='/workforce/requests'||path==='/workforce/requests/submit'){
+    opOnly(user)
+    if(method==='GET'&&path==='/workforce/requests'){
+      const {data,error}=await db.rpc('boostan_my_employee_requests',{p_actor:user.id});if(error)throw error;return json(data||[])
+    }
+    if(method==='POST'&&path==='/workforce/requests/submit'){
+      const b=await body(req),from=b.from||null,to=b.to||null
+      if(!validUuid(b.requestId)||!employeeRequestTypes.includes(b.type)||!validNote(b.note)||!String(b.note||'').trim()
+        ||((from===null)!==(to===null))||(from!==null&&(!validWorkDate(from)||!validWorkDate(to)||from>to))
+        ||(['LEAVE','SHIFT_CHANGE','SHIFT_SWAP'].includes(b.type)&&from===null))return fail('نوع، تاریخ یا توضیحات درخواست معتبر نیست')
+      const {data,error}=await db.rpc('boostan_submit_employee_request',{p_actor:user.id,p_id:b.requestId,p_type:b.type,p_from:from,p_to:to,p_note:String(b.note).trim()})
+      if(error)throw error;return json({id:data.id,status:data.status},201)
+    }
+    return fail('مسیر API پیدا نشد',404)
+  }
+  manager(user)
+  if(method==='GET'&&path==='/workforce'){
+    const day=url.searchParams.get('day')||tehranTodayKey()
+    if(!validWorkDate(day))return fail('تاریخ برنامه معتبر نیست')
+    const {data,error}=await db.rpc('boostan_workforce_overview',{p_actor:user.id,p_day:day});if(error)throw error;return json(data)
+  }
+  if(method==='POST'&&path==='/workforce/schedules'){
+    const b=await body(req),rows=b.rows
+    if(!validWorkDate(b.effectiveFrom)||typeof b.reason!=='string'||b.reason.trim().length<1||b.reason.length>500||!Array.isArray(rows)||rows.length<1||rows.length>50||
+     rows.some((r:any)=>!r||typeof r!=='object'||(r.shiftId!=null&&(!validUuid(r.shiftId)||!validUuid(r.expectedVersionId)||!Number.isFinite(Date.parse(r.expectedVersionAt))))||(!r.shiftId&&(typeof r.name!=='string'||!r.name.trim()||r.name.length>50))||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(r.startTime)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(r.endTime)||r.startTime===r.endTime||typeof r.enabled!=='boolean'||
+      (r.initialZone!=null&&![1,2,3].includes(r.initialZone))||(!r.shiftId&&r.initialZone==null)))return fail('اطلاعات برنامه شیفت معتبر نیست')
+    const {data,error}=await db.rpc('boostan_save_shift_schedules',{p_actor:user.id,p_day:b.effectiveFrom,p_rows:rows.map((r:any)=>({shiftId:r.shiftId??null,name:r.name??'',startTime:r.startTime,endTime:r.endTime,enabled:r.enabled,initialZone:r.initialZone??null,expectedVersionId:r.expectedVersionId??null,expectedVersionAt:r.expectedVersionAt??null})),p_reason:b.reason.trim()})
+    if(error)throw error;return json(data,201)
+  }
+  if(method==='POST'&&path==='/workforce/responsibility'){
+    const b=await body(req),to=b.to||null
+    if(!validUuid(b.shiftId)||(b.userId!=null&&!validUuid(b.userId))||!['PERMANENT','TEMPORARY'].includes(b.kind)||!validWorkDate(b.from)||typeof b.reason!=='string'||!b.reason.trim()||b.reason.length>500||
+       (b.kind==='TEMPORARY'&&(!validUuid(b.userId)||!validWorkDate(to)||to<b.from))||(b.kind==='PERMANENT'&&to!==null))return fail('اطلاعات انتساب معتبر نیست')
+    const {data,error}=await db.rpc('boostan_save_responsibility',{p_actor:user.id,p_shift:b.shiftId,p_user:b.userId??null,p_kind:b.kind,p_from:b.from,p_to:to,p_reason:b.reason.trim()})
+    if(error)throw error;return json(data,201)
+  }
+  const cancel=path.match(/^\/workforce\/responsibility\/([0-9a-f-]+)\/cancel$/i)
+  if(method==='POST'&&cancel){
+    const b=await body(req);if(!validUuid(cancel[1])||!validWorkDate(b.from)||typeof b.reason!=='string'||!b.reason.trim()||b.reason.length>500)return fail('اطلاعات لغو معتبر نیست')
+    const {data,error}=await db.rpc('boostan_cancel_responsibility',{p_actor:user.id,p_id:cancel[1],p_from:b.from,p_reason:b.reason.trim()});if(error)throw error;return json(data)
+  }
+  if(method==='POST'&&path==='/workforce/finish'){
+    const b=await body(req),defects=parseCollectionAmount(b.defects)
+    if(!validUuid(b.runId)||defects===null||!validNote(b.note)||String(b.note||'').trim().length<5)return fail('شیفت، معیوب و علت تکمیل معتبر لازم است')
+    const {data,error}=await db.rpc('boostan_finish_selected_run',{p_actor:user.id,p_run:b.runId,p_defects:defects,p_cleaning_done:false,p_note:String(b.note).trim()});if(error)throw error;return json(data)
+  }
+  return fail('مسیر API پیدا نشد',404)
+}
 async function managerMessages(req:Request,path:string,method:string,user:AppUser,url:URL){
   manager(user)
   if(method==='GET'&&path==='/messages/unread-count'){
@@ -457,6 +523,13 @@ async function managerMessages(req:Request,path:string,method:string,user:AppUse
     if(!Array.isArray(b.ids)||b.ids.length>50||!b.ids.every(validUuid))return fail('فهرست پیام معتبر نیست')
     const {data,error}=await db.rpc('boostan_read_messages',{p_actor:user.id,p_ids:[...new Set(b.ids)]})
     if(error)throw error;return json({unreadCount:n(data)})
+  }
+  const staffDecision=path.match(/^\/messages\/employee-requests\/([0-9a-f-]+)\/decision$/i)
+  if(method==='POST'&&staffDecision){
+    const b=await body(req)
+    if(!validUuid(staffDecision[1])||!['APPROVED','REJECTED'].includes(b.decision)||!validNote(b.note))return fail('تصمیم معتبر نیست')
+    const {data,error}=await db.rpc('boostan_decide_employee_request',{p_actor:user.id,p_id:staffDecision[1],p_decision:b.decision,p_note:String(b.note||'').trim()})
+    if(error)throw error;return json(data)
   }
   const decision=path.match(/^\/messages\/collections\/([0-9a-f-]+)\/decision$/i)
   if(method==='POST'&&decision){
@@ -1601,6 +1674,7 @@ async function handler(req: Request) {
 
   const user = await authUser(req)
   if (method === 'GET' && path === '/auth/me') return json(user)
+  if(path==='/workforce'||path.startsWith('/workforce/'))return workforce(req,path,method,user,url)
   if(path.startsWith('/collections/'))return collectionRequests(req,path,method,user)
   if(path==='/messages'||path.startsWith('/messages/'))return managerMessages(req,path,method,user,url)
   if (method === 'GET' && path === '/dashboard') return dashboard(user,url)

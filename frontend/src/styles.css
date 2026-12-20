@@ -223,3 +223,12 @@ td{white-space:nowrap}
 :root[data-theme="dark"] .message-link,:root[data-theme="dark"] .message-note,:root[data-theme="dark"] .message-decision{border-color:#475569}
 @media(max-width:900px){.operator-actions.senior-actions{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:420px){.operator-actions.senior-actions{grid-template-columns:1fr}}
+/* Workforce: same existing panels, inputs and mobile table conventions. */
+.workforce-schedule-row{padding:14px 0;border-bottom:1px solid var(--line,#d5dce5);margin-bottom:10px}
+.workforce-plan{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--line,#d5dce5);padding:12px 0}
+.workforce-plan p{margin:5px 0;overflow-wrap:anywhere}
+.workforce-request{margin-top:10px;box-shadow:none}
+.operator-actions{grid-template-columns:repeat(4,minmax(0,1fr))}
+.operator-actions.senior-actions{grid-template-columns:repeat(5,minmax(0,1fr))}
+@media(max-width:900px){.operator-actions,.operator-actions.senior-actions{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){.operator-actions,.operator-actions.senior-actions{grid-template-columns:1fr}}
