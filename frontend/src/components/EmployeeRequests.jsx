@@ -21,7 +21,7 @@ export default function EmployeeRequests(){
    setForm(blank);setOk('درخواست برای مدیر ارسال شد.');await load()
   }catch(e){setError(e)}finally{lock.current=false;setBusy(false)}
  }
- return <div className="panel"><div className="toolbar"><h3>درخواست‌های من</h3><button type="button" className="ghost small" disabled={loading||busy} onClick={load}>تازه‌سازی</button></div>
+ return <div className="panel"><div className="toolbar"><h3>ثبت درخواست جدید</h3><button type="button" className="ghost small" disabled={loading||busy} onClick={load}>تازه‌سازی</button></div>
   <ErrorBox error={error}/>{ok&&<div className="success">{ok}</div>}
   <form className="form-grid" onSubmit={submit}>
    <label>نوع درخواست<select value={form.type} disabled={busy} onChange={e=>set('type',e.target.value)}>{Object.entries(requestTypes).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>

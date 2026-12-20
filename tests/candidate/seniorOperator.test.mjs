@@ -68,7 +68,7 @@ test('senior and operator cannot access manager financial routes, inbox or stock
     ['GET','/payments'],['POST','/payments',proposal],['GET','/messages'],['GET','/messages/unread-count'],['POST','/messages/read',{ids:[request]}],
     ['POST','/messages/collections/'+request+'/decision',{decision:'APPROVED'}],['GET','/users'],['PATCH','/users/'+customer+'/role',{role:'MANAGER'}],
     ['POST','/inventory/set-actual',{}],['POST','/inventory/adjustments',{}],['GET','/inventory/stocktake-context?productId='+product],
-    ['GET','/inventory/movement/'+product],['GET','/inventory/low-stock'],['GET','/materials/'+product+'/movement'],['POST','/materials/set-actual',{}],
+    ['GET','/inventory/low-stock'],['POST','/materials/set-actual',{}],
     ['GET','/dashboard'],['GET','/current-status'],['GET','/products/analytics'],['GET','/finance/summary'],['GET','/operations-ledger'],['GET','/reports/sales'],['GET','/reconciliation'],['GET','/purchases']
   ];
   for(const role of ['OPERATOR','SENIOR_OPERATOR']){
@@ -80,7 +80,7 @@ test('senior and operator cannot access manager financial routes, inbox or stock
 test('limited stock endpoints are read-only and return no inventory valuation to senior',async()=>{
   const tables={v_inventory_stock:[{product_id:product,code:'P',name:'Basket',unit:'unit',stock:100,price:25,minimum_stock:10}],v_material_stock:[{material_id:product,name:'Material',stock_kg:48,unit_cost:77}],v_shift_runs:[{id:request,product_id:product,product_name:'Basket',operator_name:'Op',start_counter:100,end_counter:null,status:'ACTIVE'}]};
   const ordinary=setup('OPERATOR',{tables});
-  for(const [m,p,b] of [['GET','/inventory'],['GET','/materials'],['POST','/inventory/estimate',{counter:'0000120',defects:1}]])assert.equal((await ordinary.send(m,p,b)).status,403);
+  for(const [m,p,b] of [['GET','/inventory'],['GET','/materials'],['GET','/inventory/movement/'+product],['GET','/materials/'+product+'/movement'],['POST','/inventory/estimate',{counter:'0000120',defects:1}]])assert.equal((await ordinary.send(m,p,b)).status,403);
   const senior=setup('SENIOR_OPERATOR',{tables});
   let r=await senior.send('GET','/inventory');assert.equal(r.status,200);
   let rows=await r.json();assert.equal(rows[0].stock,100);assert.equal('price'in rows[0],false);assert.equal('stockValue'in rows[0],false);
@@ -138,9 +138,37 @@ test('migration source contracts for role guards, private tables, atomic post an
 test('frontend authorization, forms, read-only view and independent message acknowledgement',()=>{
   const app=read('frontend/src/App.jsx'),op=read('frontend/src/pages/OperatorPanel.jsx'),inv=read('frontend/src/pages/Inventory.jsx'),layout=read('frontend/src/components/Layout.jsx'),inbox=read('frontend/src/pages/ManagerMessages.jsx'),form=read('frontend/src/components/SeniorCollectionForm.jsx');
   assert.match(app,/role=\{\['OPERATOR','SENIOR_OPERATOR'\]\}><OperatorPanel/);assert.match(app,/role=\{\['MANAGER','SENIOR_OPERATOR'\]\}><Inventory/);
-  assert.match(app,/path="messages" element=\{<ProtectedRoute role="MANAGER"/);assert.match(op,/mode==='collection'&&isSeniorOperator&&<SeniorCollectionForm/);
+  assert.match(app,/path="messages" element=\{<ProtectedRoute role="MANAGER"/);assert.match(app,/path="senior-collections" element=\{<ProtectedRoute role="SENIOR_OPERATOR"><SeniorCollections/);assert.doesNotMatch(op,/SeniorCollectionForm|EmployeeRequests|برنامه کاری من/);
   assert.match(inv,/(?:isManager\|\|isSeniorOperator)\)&&<InventoryEstimator/);assert.match(inv,/isManager&&<div className="grid2"><StocktakeForm/);
-  assert.match(inv,/isManager&&<div className="grid2"><div className="panel"><h3>گردش سبد/);assert.match(layout,/\{isManager&&<NavLink className="message-link"/);
+  assert.match(inv,/canReadMovement&&<div className="grid2"><div className="panel"><h3>گردش سبد/);assert.match(layout,/\{isManager&&<NavLink className="message-link"/);
   assert.doesNotMatch(form,/\.balance|\/customers\/|\/payments/);assert.match(inbox,/api\.post\('\/messages\/read',\{ids\}\)/);
   assert.match(read('frontend/src/services/api.js'),/protectedCreates=new Set\(\[[^\]]*'\/collections\/submit'/);
+});
+
+test('senior inventory movement is strictly read-only and excludes financial fields and free text',async()=>{
+ const row={id:request,product_id:product,material_id:product,transaction_type:'PURCHASE',quantity:13,quantity_kg:20,occurred_at:'2026-12-20',unit_cost:73000,note:'sensitive price or customer information',reference_id:customer,reference_type:'PURCHASE',users:{full_name:'Manager'},products:{name:'Basket'}};
+ const tables={inventory_transactions:[row],material_transactions:[row]};
+ const e=setup('SENIOR_OPERATOR',{tables});
+ const productResult=await e.send('GET','/inventory/movement/'+product);
+ assert.equal(productResult.status,200);assert.deepEqual(await productResult.json(),[{id:request,productId:product,transactionType:'PURCHASE',quantity:13,occurredAt:'2026-12-20'}]);
+ const materialResult=await e.send('GET','/materials/'+product+'/movement');
+ assert.equal(materialResult.status,200);assert.deepEqual(await materialResult.json(),[{id:request,materialId:product,transactionType:'PURCHASE',quantityKg:20,occurredAt:'2026-12-20'}]);
+ assert.ok(e.calls.every(c=>c.table&&!/unit_cost|note|reference_id|users/.test(c.fields)));
+ const manager=setup('MANAGER',{tables});
+ assert.equal((await (await manager.send('GET','/materials/'+product+'/movement')).json())[0].unitCost,73000);
+ assert.equal((await (await manager.send('GET','/inventory/movement/'+product)).json())[0].note,row.note);
+ for(const [m,p,b] of [['POST','/inventory/adjustments',{}],['POST','/inventory/set-actual',{}],['POST','/materials/set-actual',{}]])assert.equal((await e.send(m,p,b)).status,403);
+ assert.equal(e.calls.length,2);
+});
+test('operator menu order, independent protected pages and compact inbox reveal',()=>{
+ const app=read('frontend/src/App.jsx'),layout=read('frontend/src/components/Layout.jsx'),op=read('frontend/src/pages/OperatorPanel.jsx'),req=read('frontend/src/pages/OperatorRequests.jsx'),col=read('frontend/src/pages/SeniorCollections.jsx'),inbox=read('frontend/src/pages/ManagerMessages.jsx');
+ assert.match(layout,/const operatorItems=\[\['\/operator','پنل عملیات'\],\['\/operator-requests','درخواست‌های من'\],\.\.\.\(isSeniorOperator\?\[\['\/inventory','انبار'\],\['\/senior-collections','وصول مطالبات'\]/);
+ assert.match(app,/path="operator-requests" element=\{<ProtectedRoute role=\{\['OPERATOR','SENIOR_OPERATOR'\]\}>/);
+ assert.match(app,/path="senior-collections" element=\{<ProtectedRoute role="SENIOR_OPERATOR">/);
+ assert.doesNotMatch(op,/برنامه کاری من|EmployeeRequests|SeniorCollectionForm/);
+ assert.ok(req.indexOf('<EmployeeRequests/>')<req.indexOf('برنامه کاری من'));
+ assert.match(req,/api\.get\('\/workforce\/mine'\)/);assert.match(col,/<SeniorCollectionForm\/>/);
+ assert.match(inbox,/useState\(null\);\n  const seq/);assert.match(inbox,/aria-expanded=\{expanded\}/);assert.match(inbox,/setExpandedId\(id=>id===x\.id\?null:x\.id\)/);
+ assert.ok(inbox.indexOf('{expanded&&<div')<inbox.indexOf('x.note&&'));
+ assert.match(inbox,/api\.post\('\/messages\/read',\{ids\}\)/);
 });

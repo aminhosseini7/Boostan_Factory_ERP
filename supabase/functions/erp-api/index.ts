@@ -556,9 +556,12 @@ async function inventory(req: Request, path: string, method: string, user: AppUs
     return json((data || []).filter(x => n(x.stock) <= n(x.minimum_stock)).map(x => ({ productId: x.product_id, code: x.code, name: x.name, unit: x.unit, minimumStock: n(x.minimum_stock), stock: n(x.stock) })))
   }
   if (method === 'GET' && movementId) {
-    manager(user)
-    const { data, error } = await db.from('inventory_transactions').select('id,product_id,transaction_type,quantity,reference_type,reference_id,occurred_at,note,users(full_name),products(name)').eq('product_id', movementId).order('occurred_at', { ascending: false }).limit(1000); if (error) throw error
-    return json((data || []).map((x: any) => ({ id: x.id, productId: x.product_id, productName: x.products?.name, transactionType: x.transaction_type, quantity: n(x.quantity), referenceType: x.reference_type, referenceId: x.reference_id, occurredAt: x.occurred_at, note: x.note, operatorName: x.users?.full_name })))
+    inventoryReader(user)
+    if(!validUuid(movementId))return fail('محصول معتبر نیست')
+    const full=user.role==='MANAGER'
+    const fields=full?'id,product_id,transaction_type,quantity,reference_type,reference_id,occurred_at,note,users(full_name),products(name)':'id,product_id,transaction_type,quantity,occurred_at'
+    const { data, error } = await db.from('inventory_transactions').select(fields).eq('product_id', movementId).order('occurred_at', { ascending: false }).order('id',{ascending:false}).limit(1000); if (error) throw error
+    return json((data || []).map((x: any) => ({ id:x.id,productId:x.product_id,transactionType:x.transaction_type,quantity:n(x.quantity),occurredAt:x.occurred_at,...(full?{productName:x.products?.name,referenceType:x.reference_type,referenceId:x.reference_id,note:x.note,operatorName:x.users?.full_name}:{}) })))
   }
   if(method==='POST' && path==='/inventory/estimate'){
     inventoryReader(user);const b=await body(req)
@@ -612,12 +615,16 @@ async function materials(req: Request, path: string, method: string, user: AppUs
     const data=await fetchAllRows(()=>db.from('v_material_stock').select('material_id,code,name,material_type,unit,minimum_stock_kg,stock_kg,is_active').order('material_type').order('name').order('material_id'))
     return json(data.map(x=>({materialId:x.material_id,code:x.code,name:x.name,materialType:x.material_type,unit:x.unit,minimumStockKg:n(x.minimum_stock_kg),stockKg:n(x.stock_kg),isActive:x.is_active})))
   }
-  manager(user)
   const movementId=path.match(/^\/materials\/([0-9a-f-]+)\/movement$/i)?.[1]
   if(method==='GET'&&movementId){
-    const {data,error}=await db.from('material_transactions').select('id,material_id,transaction_type,quantity_kg,unit_cost,reference_type,reference_id,occurred_at,note,users(full_name)').eq('material_id',movementId).order('occurred_at',{ascending:false}).limit(1000);if(error)throw error
-    return json((data||[]).map((x:any)=>({id:x.id,materialId:x.material_id,transactionType:x.transaction_type,quantityKg:n(x.quantity_kg),unitCost:n(x.unit_cost),referenceType:x.reference_type,referenceId:x.reference_id,occurredAt:x.occurred_at,note:x.note,userName:x.users?.full_name||null})))
+    inventoryReader(user)
+    if(!validUuid(movementId))return fail('ماده معتبر نیست')
+    const full=user.role==='MANAGER'
+    const fields=full?'id,material_id,transaction_type,quantity_kg,unit_cost,reference_type,reference_id,occurred_at,note,users(full_name)':'id,material_id,transaction_type,quantity_kg,occurred_at'
+    const {data,error}=await db.from('material_transactions').select(fields).eq('material_id',movementId).order('occurred_at',{ascending:false}).order('id',{ascending:false}).limit(1000);if(error)throw error
+    return json((data||[]).map((x:any)=>({id:x.id,materialId:x.material_id,transactionType:x.transaction_type,quantityKg:n(x.quantity_kg),occurredAt:x.occurred_at,...(full?{unitCost:n(x.unit_cost),referenceType:x.reference_type,referenceId:x.reference_id,note:x.note,userName:x.users?.full_name||null}:{})})))
   }
+  manager(user)
   if(method==='POST'&&path==='/materials/set-actual'){
     const b=await body(req);if(!b.materialId||b.actualStockKg==null||n(b.actualStockKg)<0||!String(b.note||'').trim())return fail('موجودی واقعی و علت اصلاح الزامی است')
     const {data,error}=await db.rpc('boostan_set_material_actual',{p_material:b.materialId,p_actual:n(b.actualStockKg),p_actor:user.id,p_note:String(b.note).trim()});if(error)throw error
@@ -1689,7 +1696,7 @@ async function handler(req: Request) {
   const saleResult=await sales(req,path,method,user,url);if(saleResult)return saleResult
   const routed = path.startsWith('/production') ? production : path.startsWith('/payments') ? payments : path.startsWith('/inventory') ? inventory : path.startsWith('/materials') ? materials : /^\/(purchases|grinding|expenses|returns|assets)(?:\/|$)/.test(path) ? operations : path.startsWith('/users') ? users : null
   if(routed){
-    const readInventory=(method==='GET'&&(path==='/inventory'||path==='/materials'))||(method==='POST'&&path==='/inventory/estimate')
+    const readInventory=(method==='GET'&&(path==='/inventory'||path==='/materials'||/^\/inventory\/movement\/[0-9a-f-]+$/i.test(path)||/^\/materials\/[0-9a-f-]+\/movement$/i.test(path)))||(method==='POST'&&path==='/inventory/estimate')
     if(readInventory)inventoryReader(user)
     else if(routed!==production)manager(user)
     const r=await routed(req,path,method,user);if(r)return r

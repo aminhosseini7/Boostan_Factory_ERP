@@ -38,7 +38,7 @@ export default function SeniorCollectionForm(){
     finally{locked.current=false;setBusy(false)}
   }
   return <div className="panel">
-    <div className="toolbar"><h3>وصول مطالبات</h3><button type="button" className="ghost small" disabled={loading||busy} onClick={()=>{setError(null);load()}}>تازه‌سازی</button></div>
+    <div className="toolbar"><h3>ثبت درخواست وصول</h3><button type="button" className="ghost small" disabled={loading||busy} onClick={()=>{setError(null);load()}}>تازه‌سازی</button></div>
     <p className="hint">مبلغ دریافتی را وارد کنید. تا تأیید مدیر، هیچ مبلغی در حساب مشتری ثبت نمی‌شود.</p>
     <ErrorBox error={error}/>{ok&&<div className="success" role="status">{ok}</div>}
     <form className="form-grid" onSubmit={submit}>

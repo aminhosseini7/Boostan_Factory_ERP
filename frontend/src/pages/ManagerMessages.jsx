@@ -10,6 +10,7 @@ const kinds={EMPLOYEE_REQUEST:'درخواست کارمند',SHIFT_START:'توض�
 export default function ManagerMessages(){
   const [rows,setRows]=useState([]),[pending,setPending]=useState(false),[loading,setLoading]=useState(true),[hasMore,setHasMore]=useState(false);
   const [error,setError]=useState(null),[ok,setOk]=useState(''),[busy,setBusy]=useState(null),[notes,setNotes]=useState({});
+  const [expandedId,setExpandedId]=useState(null);
   const seq=useRef(0),decisionLock=useRef(false);
   async function load(onlyPending=pending,append=false){
     const serial=++seq.current;setLoading(true);setError(null);
@@ -20,6 +21,7 @@ export default function ManagerMessages(){
       if(serial!==seq.current)return;
       setRows(v=>append?[...v,...data.filter(x=>!v.some(y=>y.id===x.id))]:data);
       setHasMore(data.length===50);
+      if(!append)setExpandedId(id=>data.some(x=>x.id===id)?id:null);
       const ids=data.filter(x=>!x.isRead).map(x=>x.id);
       if(ids.length){
         await api.post('/messages/read',{ids});
@@ -30,7 +32,7 @@ export default function ManagerMessages(){
     finally{if(serial===seq.current)setLoading(false)}
   }
   useEffect(()=>{load(false);return()=>{seq.current++}},[]);
-  function selectFilter(next){if(next===pending)return;setPending(next);setRows([]);setHasMore(false);setOk('');load(next)}
+  function selectFilter(next){if(next===pending)return;setPending(next);setExpandedId(null);setRows([]);setHasMore(false);setOk('');load(next)}
   async function decide(x,decision){
     if(decisionLock.current)return;
     const c=x.collection||x.employeeRequest;
@@ -50,10 +52,17 @@ export default function ManagerMessages(){
   return <Page title="پیام‌ها" actions={<button type="button" className="ghost small" disabled={loading||!!busy} onClick={()=>load()}>تازه‌سازی</button>}>
     <div className="toolbar message-filters"><button type="button" className={!pending?'active-action':'ghost'} disabled={!!busy} onClick={()=>selectFilter(false)}>همه پیام‌ها</button><button type="button" className={pending?'active-action':'ghost'} disabled={!!busy} onClick={()=>selectFilter(true)}>درخواست‌های در انتظار بررسی</button></div>
     <ErrorBox error={error}/>{ok&&<div className="success" role="status">{ok}</div>}
-    {loading&&!rows.length?<Empty text="در حال دریافت پیام‌ها…"/>:!rows.length?<Empty text={pending?'درخواست در انتظار بررسی وجود ندارد.':'پیامی وجود ندارد.'}/>:rows.map(x=>{
+    {loading&&!rows.length?<Empty text="در حال دریافت پیام‌ها…"/>:!rows.length?<Empty text={pending?'درخواست در انتظار بررسی وجود ندارد.':'پیامی وجود ندارد.'}/>:<div className="panel manager-message-list">{rows.map(x=>{
       const c=x.collection,e=x.employeeRequest;
-      return <article className="panel manager-message" key={x.id}>
-        <div className="message-heading"><div><h3>{kinds[x.kind]||x.kind}</h3><div className="hint">{x.senderName} ({x.senderUsername}) — {formatJalaliDateTime(x.createdAt)}</div></div>{(c||e)&&<span className={'message-status '+(c||e).status.toLowerCase()}>{e?requestStatuses[e.status]:collectionStatusLabels[c.status]||c.status}</span>}</div>
+      const expanded=expandedId===x.id;
+      const title=e?(requestTypes[e.type]||kinds[x.kind]):(kinds[x.kind]||x.kind);
+      return <article className="manager-message manager-message-row" key={x.id}>
+        <button type="button" className="message-row-toggle" aria-expanded={expanded} aria-controls={expanded?'message-detail-'+x.id:undefined} disabled={!!busy} onClick={()=>setExpandedId(id=>id===x.id?null:x.id)}>
+          <span className="message-row-main"><strong>{title}</strong><span className="message-row-meta">{x.senderName} — {formatJalaliDateTime(x.createdAt)}</span></span>
+          {(c||e)&&<span className={'message-status '+(c||e).status.toLowerCase()}>{e?requestStatuses[e.status]:collectionStatusLabels[c.status]||c.status}</span>}
+          <span className="message-row-chevron" aria-hidden="true">{expanded?'−':'＋'}</span>
+        </button>
+        {expanded&&<div className="message-row-body" id={'message-detail-'+x.id}>
         {c&&<div className="message-details">
           <div>مشتری: <b>{c.customerName}</b></div><div>وجه دریافتی: <b>{formatToman(c.amount)}</b></div><div>تخفیف پیشنهادی: <b>{formatToman(c.discountAmount)}</b></div>
           <div>روش پرداخت: <b>{collectionMethodLabels[c.paymentMethod]||c.paymentMethod}</b></div>
@@ -73,8 +82,9 @@ export default function ManagerMessages(){
         </div>}
         {e&&e.status!=='PENDING'&&<p className="hint">بررسی: {e.decidedByName||'—'} — {e.decidedAt?formatJalaliDateTime(e.decidedAt):'—'}{e.decisionNote&&<> — {e.decisionNote}</>}</p>}
         {c&&c.status!=='PENDING'&&<p className="hint">بررسی: {c.decidedByName||'—'} — {c.decidedAt?formatJalaliDateTime(c.decidedAt):'—'}{c.decisionNote&&<> — {c.decisionNote}</>}</p>}
+        </div>}
       </article>
-    })}
+    })}</div>}
     {hasMore&&<button type="button" className="ghost" disabled={loading||!!busy} onClick={()=>load(pending,true)}>{loading?'در حال دریافت…':'پیام‌های قدیمی‌تر'}</button>}
   </Page>
 }

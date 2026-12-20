@@ -228,7 +228,21 @@ td{white-space:nowrap}
 .workforce-plan{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--line,#d5dce5);padding:12px 0}
 .workforce-plan p{margin:5px 0;overflow-wrap:anywhere}
 .workforce-request{margin-top:10px;box-shadow:none}
-.operator-actions{grid-template-columns:repeat(4,minmax(0,1fr))}
-.operator-actions.senior-actions{grid-template-columns:repeat(5,minmax(0,1fr))}
-@media(max-width:900px){.operator-actions,.operator-actions.senior-actions{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:420px){.operator-actions,.operator-actions.senior-actions{grid-template-columns:1fr}}
+/* Only the three production actions remain on the operation page. */
+.operator-actions{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:650px){.operator-actions{grid-template-columns:1fr}}
+/* Manager inbox: one compact expandable row per notification. */
+.manager-message-list{padding:0;overflow:hidden}
+.manager-message-row+.manager-message-row{border-top:1px solid #e5eaf0}
+.message-row-toggle{display:flex;align-items:center;gap:12px;text-align:right;width:100%;color:inherit;background:transparent;border-radius:0;padding:12px 16px;min-height:55px}
+.message-row-toggle:hover,.message-row-toggle[aria-expanded="true"]{background:#1769aa0d}
+.message-row-toggle:focus-visible{outline:2px solid #1769aa;outline-offset:-3px}
+.message-row-main{display:flex;align-items:baseline;gap:12px;flex:1;min-width:0;flex-wrap:wrap}
+.message-row-main strong{font-size:14px;overflow-wrap:anywhere}
+.message-row-meta{font-size:12px;color:#64748b;overflow-wrap:anywhere}
+.message-row-chevron{font-size:18px;flex:none;line-height:1}
+.message-row-body{padding:0 16px 16px;overflow-wrap:anywhere}
+:root[data-theme="dark"] .manager-message-row+.manager-message-row{border-color:#334155}
+:root[data-theme="dark"] .message-row-meta{color:#a4b3c9}
+:root[data-theme="dark"] .message-row-toggle:hover,:root[data-theme="dark"] .message-row-toggle[aria-expanded="true"]{background:#ffffff0d}
+@media(max-width:650px){.message-row-toggle{padding:10px;gap:8px}.message-row-main{flex-direction:column;gap:3px}.message-row-body{padding:0 10px 12px}.message-row-meta{font-size:11px}}

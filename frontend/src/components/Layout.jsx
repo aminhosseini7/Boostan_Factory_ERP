@@ -21,7 +21,7 @@ export default function Layout(){
   const importantItems=[['/','داشبورد'],['/sales','فروش'],['/production','تولید و شیفت‌ها']];
   const managerItems=[['/customers','مشتریان نسیه / وصول مطالبات'],['/purchases','خریدها'],['/grinding','آسیاب'],['/inventory','انبار']];
   const moreItems=[['/expenses','هزینه‌ها'],['/returns','مرجوعی / ابطال'],['/reports','گزارش‌ها و سود'],['/operations-ledger','دیتابیس / دفتر کل'],['/products','محصولات'],['/workforce','مدیریت کارکنان و شیفت‌ها'],['/users','کاربران']];
-  const operatorItems=[['/operator','پنل عملیات'],...(isSeniorOperator?[['/inventory','انبار']]:[])];
+  const operatorItems=[['/operator','پنل عملیات'],['/operator-requests','درخواست‌های من'],...(isSeniorOperator?[['/inventory','انبار'],['/senior-collections','وصول مطالبات']]:[])];
   const navItem=([to,label])=><NavLink key={to} to={to} end={to==='/'}>{label}</NavLink>;
   return <div className="app-shell"><aside className="sidebar">
     <div className="brand brand-sidebar"><img className="brand-logo" src={`${import.meta.env.BASE_URL}brand/boostan-logo.webp`} alt="Boostan Basket Manufacturing Factory"/><span>سامانه مدیریت کارخانه</span></div>
