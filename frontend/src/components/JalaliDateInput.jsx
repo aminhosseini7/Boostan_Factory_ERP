@@ -29,12 +29,12 @@ export function firstWeekdayOfJalaliMonth(year,month){
   return (new Date(Date.UTC(g.gy,g.gm-1,g.gd)).getUTCDay()+1)%7;
 }
 function readParts(value){
-  const match=normalizeDigits(value||'').match(/^(\d{4})\/(\d{2})\/(\d{2})$/);
-  return match?{year:match[1],month:match[2],day:match[3]}:{year:'',month:'',day:''};
+  const match=normalizeDigits(value||'').match(/^(\d{4})(?:\/(\d{2})(?:\/(\d{2}))?)?$/);
+  return match?{year:match[1],month:match[2]||'',day:match[3]||''}:{year:'',month:'',day:''};
 }
 
 /** Three explicit Jalali selectors plus an optional visual Persian calendar. */
-export default function JalaliDateInput({label,value='',onChange,id}){
+export default function JalaliDateInput({label,value='',onChange,id,allowPartial=false}){
   const fallbackId=useId();const inputId=id||fallbackId;
   const [parts,setParts]=useState(()=>readParts(value));
   const lastLocalEmission=useRef(null);
@@ -58,13 +58,19 @@ export default function JalaliDateInput({label,value='',onChange,id}){
   const selectedDay=Number(parts.day)||0;
   function changeParts(field,nextValue){
     const next={...parts,[field]:normalizeDigits(nextValue)};
+    if(allowPartial){
+      if(field==='year'&&!next.year){next.month='';next.day='';}
+      if(field==='month'&&!next.month)next.day='';
+      if(next.month&&!next.year)next.year=String(currentYear);
+    }
     if(next.day&&next.year&&next.month&&Number(next.day)>daysInJalaliMonth(Number(next.year),Number(next.month)))next.day='';
     setParts(next);setError('');
     if(next.year&&next.month)setVisible({year:Number(next.year),month:Number(next.month)});
     if(next.year&&next.month&&next.day){
       const selected=`${next.year}/${two(next.month)}/${two(next.day)}`;
       try{jalaliToGregorianDate(selected);emit(selected);}catch(e){setError(e.message);emit('');}
-    }else emit('');
+    }else if(allowPartial&&next.year)emit([next.year,next.month].filter(Boolean).join('/'));
+    else emit('');
   }
   function chooseDay(year,month,day){
     const selected=`${year}/${two(month)}/${two(day)}`;
@@ -95,7 +101,7 @@ export default function JalaliDateInput({label,value='',onChange,id}){
       <select aria-label={`${label}: ماه`} value={parts.month} onChange={event=>changeParts('month',event.target.value)}>
         <option value="">ماه</option>{months.map((name,index)=><option key={name} value={two(index+1)}>{name}</option>)}
       </select><span aria-hidden="true">/</span>
-      <select aria-label={`${label}: روز`} value={parts.day} onChange={event=>changeParts('day',event.target.value)}>
+      <select aria-label={`${label}: روز`} value={parts.day} disabled={allowPartial&&!parts.month} onChange={event=>changeParts('day',event.target.value)}>
         <option value="">روز</option>{Array.from({length:maxDay},(_,index)=>index+1).map(day=><option key={day} value={two(day)}>{day.toLocaleString('fa-IR',{useGrouping:false})}</option>)}
       </select>
       <button type="button" className="jalali-calendar-trigger ghost" aria-label={`باز کردن تقویم ${label}`} aria-expanded={open} onClick={()=>{if(!open){setVisible({year:clampYear(parts.year||current.year),month:Number(parts.month||current.month)});}setOpen(!open)}}>🗓</button>

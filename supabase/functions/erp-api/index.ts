@@ -321,6 +321,49 @@ async function production(req: Request, path: string, method: string, user: AppU
 
 async function sales(req: Request, path: string, method: string, user: AppUser, url: URL) {
   const id = path.match(/^\/sales\/([0-9a-f-]+)$/i)?.[1]
+  // Manager search is a separate response contract. Existing returns/operator clients keep their array API.
+  if(method==='GET' && path==='/sales/search'){
+    manager(user)
+    const since=url.searchParams.get('since'),from=url.searchParams.get('from'),to=url.searchParams.get('to'),enteredBy=url.searchParams.get('enteredBy')
+    const rawPage=url.searchParams.get('page')||'1',rawSize=url.searchParams.get('pageSize')||'100'
+    const requested=Number(rawPage),pageSize=Number(rawSize)
+    if(!/^\d+$/.test(rawPage)||!/^\d+$/.test(rawSize)||!Number.isSafeInteger(requested)||requested<1||![25,50,100].includes(pageSize))return fail('شماره یا اندازه صفحه معتبر نیست')
+    if((from&&!validWorkDate(from))||(to&&!validWorkDate(to))||(from&&to&&from>to))return fail('بازه تاریخ فروش معتبر نیست')
+    if(since&&!Number.isFinite(Date.parse(since)))return fail('زمان شروع جستجو معتبر نیست')
+    if(enteredBy&&!validUuid(enteredBy))return fail('ثبت‌کننده معتبر نیست')
+    const search=normalizeDigits(url.searchParams.get('q')||'').trim()
+    const safe=search.replace(/[,().%*_"\\]/g,'').slice(0,80).trim()
+    if(search&&!safe)return json({rows:[],total:0,page:1,pageSize})
+    function filter(q:any){
+      if(enteredBy)q=q.eq('entered_by',enteredBy)
+      if(since)q=q.gte('sold_at',new Date(since).toISOString())
+      if(from)q=q.gte('sold_at',from+'T00:00:00+03:30')
+      if(to){const next=new Date(to+'T00:00:00Z');next.setUTCDate(next.getUTCDate()+1);q=q.lt('sold_at',next.toISOString().slice(0,10)+'T00:00:00+03:30')}
+      if(safe){
+        if(/^\d{7,11}$/.test(safe))q=q.ilike('customer_phone',`%${safe}%`)
+        else if(validUuid(safe))q=q.eq('id',safe)
+        else q=q.ilike('customer_name',`%${safe}%`)
+      }
+      return q
+    }
+    const {count,error:countError}=await filter(db.from('v_manager_sales_search').select('id',{count:'exact',head:true}))
+    if(countError)throw countError
+    if(!Number.isSafeInteger(count)||count<0)throw new Error('تعداد نتایج فروش دریافت نشد')
+    const page=Math.min(requested,Math.max(1,Math.ceil(count/pageSize))),offset=(page-1)*pageSize
+    if(!count)return json({rows:[],total:0,page:1,pageSize})
+    const {data,error}=await filter(db.from('v_manager_sales_search').select('*')).order('sold_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+pageSize-1)
+    if(error)throw error
+    const rows=data||[],ids=rows.map((x:any)=>x.id)
+    const items=ids.length?await fetchAllRows(()=>db.from('sale_items').select('id,sale_id,quantity,products(name)').in('sale_id',ids).order('id')):[]
+    const meta=new Map<string,{quantity:number,productNames:string[]}>()
+    for(const item of items){
+      const current=meta.get(item.sale_id)||{quantity:0,productNames:[]}
+      current.quantity+=n(item.quantity)
+      if(item.products?.name&&!current.productNames.includes(item.products.name))current.productNames.push(item.products.name)
+      meta.set(item.sale_id,current)
+    }
+    return json({total:count,page,pageSize,rows:rows.map((x:any)=>({...mapSale(x),operatorId:x.shift_operator_id,operatorName:x.shift_operator_name,shiftOperatorStatus:x.shift_operator_status,quantity:meta.get(x.id)?.quantity||0,productNames:meta.get(x.id)?.productNames||[]}))})
+  }
   if (method === 'GET' && path === '/sales') {
     // Server-side filters allow finding an older invoice for a return without
     // loading every sale into a mobile browser. 'since' is used only for the
