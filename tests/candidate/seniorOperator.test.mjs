@@ -182,3 +182,23 @@ test('explicit acknowledgement uses only the active manager and single valid mes
   assert.equal(e.calls.length,1);assert.equal(e.calls[0].name,'boostan_acknowledge_message');
   assert.equal(e.calls[0].args.p_actor,actor);assert.equal(e.calls[0].args.p_id,request);
 });
+
+test('hourly sales API passes the authenticated manager and exact report range, read-only',async()=>{
+ const path='/dashboard/hourly-sales?from=2020-01-01&to=2020-01-31';
+ const data=[{sellerId:actor,sellerName:'Example',hour:0,netAmount:100,netQuantity:1,invoiceCount:1}];
+ const e=setup('MANAGER',{results:{boostan_dashboard_hourly_sales:data}});
+ const result=await e.send('GET',path);
+ assert.equal(result.status,200);
+ assert.deepEqual(await result.json(),{from:'2020-01-01',to:'2020-01-31',rows:data});
+ assert.equal(e.calls.length,1);
+ assert.equal(e.calls[0].name,'boostan_dashboard_hourly_sales');
+ assert.equal(e.calls[0].args.p_actor,actor);assert.equal(e.calls[0].args.p_from,'2020-01-01');assert.equal(e.calls[0].args.p_to,'2020-01-31');
+ for(const role of ['SENIOR_OPERATOR','OPERATOR']){
+  const forbidden=setup(role);
+  assert.equal((await forbidden.send('GET',path)).status,403);assert.deepEqual(forbidden.calls,[]);
+ }
+ const invalid=setup('MANAGER');
+ for(const suffix of ['','?from=2020-02-30&to=2020-03-01','?from=2020-02-01&to=2020-01-01','?from=2999-01-01&to=2999-01-02'])
+  assert.equal((await invalid.send('GET','/dashboard/hourly-sales'+suffix)).status,400);
+ assert.deepEqual(invalid.calls,[]);
+});

@@ -1519,6 +1519,20 @@ async function operationalProfitLoss(fromIso: string, toIso: string) {
   }
 }
 
+async function dashboardHourlySales(user: AppUser,url:URL) {
+  manager(user)
+  const from=url.searchParams.get('from'),to=url.searchParams.get('to')
+  const validDay=(v:string|null):v is string=>{
+    if(!v||!/^\d{4}-\d{2}-\d{2}$/.test(v))return false
+    const parsed=new Date(v+'T12:00:00Z')
+    return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===v
+  }
+  if(!validDay(from)||!validDay(to)||from>to||to>tehranTodayKey())return fail('بازه زمانی گزارش معتبر نیست')
+  const {data,error}=await db.rpc('boostan_dashboard_hourly_sales',{p_actor:user.id,p_from:from,p_to:to})
+  if(error)throw error
+  return json({from,to,rows:data||[]})
+}
+
 async function dashboard(user: AppUser,url:URL) {
   manager(user)
   const tehranToday=tehranTodayKey()
@@ -1734,6 +1748,7 @@ async function handler(req: Request) {
   if(path.startsWith('/collections/'))return collectionRequests(req,path,method,user)
   if(path==='/messages'||path.startsWith('/messages/'))return managerMessages(req,path,method,user,url)
   if (method === 'GET' && path === '/dashboard') return dashboard(user,url)
+  if (method === 'GET' && path === '/dashboard/hourly-sales') return dashboardHourlySales(user,url)
   if (method === 'GET' && path === '/products/analytics') return productAnalytics(user,url)
   if (method === 'GET' && path === '/current-status') return currentStatus(user)
   if (method === 'GET' && path === '/finance/summary') return financeSummary(user,url)

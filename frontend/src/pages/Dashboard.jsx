@@ -6,6 +6,7 @@ import {Page,Card,ErrorBox} from '../components/Ui';
 import {formatJalaliDateTime,gregorianKeyToJalali,todayJalali,jalaliToGregorianDate} from '../utils/jalali';
 import {validateJalaliRange} from '../components/JalaliDateInput';
 import DashboardDateFilter from '../components/DashboardDateFilter';
+import HourlySalesChart from '../components/HourlySalesChart';
 import {resolveDashboardDateFilter} from '../utils/dashboardDateFilter';
 import {formatToman,formatNumber,activityLabel} from '../utils/fa';
 
@@ -31,6 +32,7 @@ export default function Dashboard(){
   const [error,setError]=useState(null);
   const [busy,setBusy]=useState(false);
   const [showAllActivities,setShowAllActivities]=useState(false);
+  const [hourlyMode,setHourlyMode]=useState('netAmount');
   const requestSequence=useRef(0);
 
   async function load(start,end,rangeLabel){
@@ -255,6 +257,8 @@ export default function Dashboard(){
             <p className="dashboard-chart-note">مقادیر محور عمودی خلاصه شده‌اند؛ مبلغ دقیق هر روز را با نشانگر مشاهده کنید.</p>
           </div>
         </div>
+
+        <HourlySalesChart from={d.from} to={d.to} mode={hourlyMode} onMode={setHourlyMode}/>
 
         <div className="panel">
           <div className="dashboard-activity-head">
