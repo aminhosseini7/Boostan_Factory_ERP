@@ -1,12 +1,29 @@
-import {useEffect,useMemo,useState} from 'react';
+import {Fragment,useEffect,useMemo,useState} from 'react';
 import {Bar,BarChart,CartesianGrid,ReferenceLine,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts';
 import api from '../services/api';
 import {formatNumber,formatToman} from '../utils/fa';
-import {buildHourlySalesChart,hourlyModes,hourlyChartLayout} from '../utils/hourlySalesChart';
+import {buildHourlySalesChart,hourlyModes,hourlyChartLayout,hourlyTableRows,hourlySellerNameLines} from '../utils/hourlySalesChart';
 import './HourlySalesChart.css';
 
 const faHour=h=>String(h).padStart(2,'0').replace(/\d/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
 const valueLabel=(v,mode)=>mode==='netAmount'?formatToman(v):`${formatNumber(v,{maximumFractionDigits:3})} ${hourlyModes[mode].unit}`;
+function TableNumber({value,mode}){
+  const parts=formatNumber(value,{maximumFractionDigits:mode==='netAmount'?0:3}).split('٬');
+  return <bdi dir="ltr" className="hourly-table-number">{parts.map((part,i)=><Fragment key={i}>{i>0&&<>٬<wbr/></>}{part}</Fragment>)}</bdi>;
+}
+function HourlyDetailsTable({chart,mode}){
+  const rows=hourlyTableRows(chart);
+  return <details className="hourly-sales-table">
+    <summary>جدول دقیق فروش ساعتی</summary>
+    {rows.length?<div className="hourly-table-wrap">
+      <table className="hourly-table">
+        <colgroup><col className="hourly-col-hour"/>{chart.sellers.map(s=><col key={s.id}/>)}<col className="hourly-col-total"/></colgroup>
+        <thead><tr><th scope="col">ساعت</th>{chart.sellers.map(s=><th scope="col" key={s.id}>{hourlySellerNameLines(s.displayName).map((line,i)=><span className="hourly-table-name" key={i}>{line}</span>)}</th>)}<th scope="col">مجموع</th></tr></thead>
+        <tbody>{rows.map(h=><tr key={h.hour}><th scope="row" className="hourly-table-hour"><bdi dir="ltr">{faHour(h.hour)}:۰۰</bdi></th>{chart.sellers.map(s=><td key={s.id}><TableNumber value={h[s.key]} mode={mode}/></td>)}<td className="hourly-table-total"><TableNumber value={h.total} mode={mode}/></td></tr>)}</tbody>
+      </table>
+    </div>:<p className="hint hourly-table-empty">در این شاخص هیچ مقدار غیرصفری وجود ندارد.</p>}
+  </details>;
+}
 function HourTooltip({active,payload,mode,sellers}){
   if(!active||!payload?.length)return null;
   const hour=payload[0].payload;
@@ -59,8 +76,7 @@ export default function HourlySalesChart({from,to,mode,onMode}){
           </ResponsiveContainer>
       </div>
       {chart.sellers.length?<ul className="hourly-sales-legend" aria-label="راهنمای رنگ‌ها">{chart.sellers.map(s=><li key={s.id}><i style={{background:s.color}}/>{s.displayName}</li>)}</ul>:<p className="hint">در این بازه هیچ فروشی ثبت نشده است.</p>}
-      <details className="hourly-sales-table hourly-sales-help"><summary>توضیح نحوه محاسبه</summary><p className="dashboard-chart-note">ساعت فروش به وقت تهران است؛ برگشت‌ها و ابطال‌های ثبت‌شده تا پایان بازه از همان فاکتور و ساعت فروش کسر می‌شوند. فاکتورهای کامل مرجوع یا ابطال‌شده در تعداد خالص فاکتورها حساب نمی‌شوند. مجموع نمودار ممکن است با فروش خالص اصلی داشبورد (بر اساس تاریخ وقوع مرجوعی) متفاوت باشد.</p></details>
-      <details className="hourly-sales-table"><summary>جدول دقیق فروش ساعتی</summary><div className="report-table"><table><thead><tr><th>ساعت</th>{chart.sellers.map(s=><th key={s.id}>{s.displayName}</th>)}<th>مجموع</th></tr></thead><tbody>{chart.hours.map(h=><tr key={h.hour}><td>{faHour(h.hour)}:۰۰</td>{chart.sellers.map(s=><td key={s.id}>{valueLabel(h[s.key],mode)}</td>)}<td><b>{valueLabel(h.total,mode)}</b></td></tr>)}</tbody></table></div></details>
+      <HourlyDetailsTable chart={chart} mode={mode}/>
     </>}
   </section>;
 }

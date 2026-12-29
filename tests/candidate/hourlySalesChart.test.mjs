@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildHourlySalesChart,sellerColor,hourlyChartLayout} from '../../frontend/src/utils/hourlySalesChart.js';
+import {buildHourlySalesChart,sellerColor,hourlyChartLayout,hourlyTableRows,hourlySellerNameLines} from '../../frontend/src/utils/hourlySalesChart.js';
 const a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
 const row=(sellerId,hour,netAmount,netQuantity,invoiceCount)=>({sellerId,sellerName:'هم‌نام',hour,netAmount,netQuantity,invoiceCount});
 const rows=[row(a,0,400,4,2),row(b,0,100,1,1),row(a,23,200,2,1),row(a,0,50,1,1)];
@@ -49,4 +49,21 @@ test('axis unit scales by individual positive and negative stacks without alteri
  assert.equal(layout.divisor,1000000);
  assert.equal(layout.unit,'میلیون تومان');
  assert.equal(hourlyChartLayout(300,buildHourlySalesChart(data,'invoiceCount'),'invoiceCount').unit,'فاکتور');
+});
+
+test('table omits only fully zero hours, including when net total cancels out',()=>{
+ const data=[row(a,2,100,0,1),row(b,2,-100,1,0),row(a,6,0,0,0),row(b,8,0,3,0),row(a,10,0,0,1)];
+ const amount=buildHourlySalesChart(data,'netAmount');
+ assert.equal(amount.hours.length,24);
+ assert.deepEqual(hourlyTableRows(amount).map(h=>h.hour),[2]);
+ assert.equal(hourlyTableRows(amount)[0].total,0);
+ assert.deepEqual(hourlyTableRows(buildHourlySalesChart(data,'netQuantity')).map(h=>h.hour),[2,8]);
+ assert.deepEqual(hourlyTableRows(buildHourlySalesChart(data,'invoiceCount')).map(h=>h.hour),[2,10]);
+ assert.deepEqual(hourlyTableRows(buildHourlySalesChart([],'netAmount')),[]);
+});
+test('table headings split first name and preserve multiword family names and duplicate identifiers',()=>{
+ assert.deepEqual(hourlySellerNameLines('حسن قلی پور'),['حسن','قلی پور']);
+ assert.deepEqual(hourlySellerNameLines('محمد قاسمی (12345678)'),['محمد','قاسمی (12345678)']);
+ assert.deepEqual(hourlySellerNameLines('آرش'),['آرش']);
+ assert.deepEqual(hourlySellerNameLines('  بهنام   حسینی '),['بهنام','حسینی']);
 });

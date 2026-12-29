@@ -51,3 +51,12 @@ export function hourlyChartLayout(width,chart,mode){
   const prefix=divisor===1e9?'میلیارد ':divisor===1e6?'میلیون ':divisor===1e3?'هزار ':'';
   return {ticks,compact,divisor,unit:prefix+hourlyModes[mode].unit,axisWidth:compact?(divisor===1&&peak>=1000?47:38):65};
 }
+
+// The chart always retains 24 hours. Only the table hides entirely zero rows.
+export function hourlyTableRows(chart){
+  return chart.hours.filter(hour=>hour.total!==0||chart.sellers.some(s=>hour[s.key]!==0));
+}
+export function hourlySellerNameLines(displayName){
+  const parts=String(displayName||'').trim().split(/\s+/);
+  return [parts[0],parts.slice(1).join(' ')].filter(Boolean);
+}

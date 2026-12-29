@@ -14,12 +14,10 @@
 .hourly-tooltip-total{margin-top:6px;border-top:1px solid #cbd5e1}
 .hourly-sales-table{margin-top:10px;font-size:13px}
 .hourly-sales-table summary{cursor:pointer;margin-bottom:3px}
-.hourly-sales-help{font-size:12px;margin-top:3px}
-.hourly-sales-help p{margin-bottom:4px}
 .hourly-chart-error{margin-block:14px;font-size:13px}
 :root[data-theme="dark"] .hourly-tooltip{background:#1e293b;color:#f1f5f9;border-color:#475569}
 :root[data-theme="dark"] .hourly-tooltip-total{border-color:#475569}
-:root[data-theme="dark"] .hourly-sales-panel .dashboard-chart-note,:root[data-theme="dark"] .hourly-sales-unit{color:#a4b3c9}
+:root[data-theme="dark"] .hourly-sales-unit{color:#a4b3c9}
 @media(max-width:650px){
   .panel.hourly-sales-panel{padding:12px;min-width:0}
   .hourly-sales-heading{align-items:flex-start;gap:8px}
@@ -32,5 +30,22 @@
   .hourly-sales-summary{margin:8px 0 3px}
   .hourly-sales-total{font-size:12px}
   .hourly-sales-table{margin-top:7px}
-  .hourly-sales-help{margin-top:4px}
+}
+
+/* The hourly table is deliberately independent from the global swipeable report tables. */
+.hourly-table-wrap{width:100%;min-width:0;max-width:100%}
+.hourly-table-wrap .hourly-table{width:100%;min-width:0;max-width:100%;table-layout:fixed;border-collapse:collapse}
+.hourly-table .hourly-col-hour{width:12%}
+.hourly-table .hourly-col-total{width:19%}
+.hourly-table th,.hourly-table td{padding:5px 4px;text-align:center;vertical-align:middle;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+.hourly-table-name{display:block;overflow-wrap:anywhere}
+.hourly-table-number{display:block;direction:ltr;text-align:center;white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.hourly-table-hour{font-weight:500;font-variant-numeric:tabular-nums}
+.hourly-table-total{font-weight:700}
+.hourly-table-empty{margin:7px 0 0}
+@media(max-width:650px){
+  .hourly-table .hourly-col-hour{width:15%}
+  .hourly-table .hourly-col-total{width:19%}
+  .hourly-table th,.hourly-table td{font-size:clamp(10px,2.8vw,12px);padding:4px 1px;line-height:1.3}
+  .hourly-table .hourly-table-hour{white-space:nowrap;font-size:10px}
 }
