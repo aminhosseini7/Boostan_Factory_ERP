@@ -30,3 +30,24 @@ export function buildHourlySalesChart(rows,mode){
   }
   return {hours,sellers,total:hours.reduce((s,h)=>s+h.total,0)};
 }
+
+// Adapt labels, never the hourly data, to the available chart width.
+export function hourlyChartLayout(width,chart,mode){
+  const w=Number.isFinite(width)&&width>0?width:320;
+  const compact=w<520;
+  const step=w<250?4:w<365?3:w<650?2:1;
+  const ticks=Array.from({length:24},(_,hour)=>hour).filter(hour=>hour%step===0||hour===23);
+  // Use the largest positive/negative stack, not the potentially cancelling hourly net.
+  const peak=chart.hours.reduce((max,h)=>{
+    let positive=0,negative=0;
+    for(const seller of chart.sellers){
+      const value=h[seller.key]||0;
+      if(value>=0)positive+=value;
+      else negative-=value;
+    }
+    return Math.max(max,positive,negative);
+  },0);
+  const divisor=peak>=1e9?1e9:peak>=1e6?1e6:peak>=1e4||(mode==='netAmount'&&peak>=1e3)?1e3:1;
+  const prefix=divisor===1e9?'میلیارد ':divisor===1e6?'میلیون ':divisor===1e3?'هزار ':'';
+  return {ticks,compact,divisor,unit:prefix+hourlyModes[mode].unit,axisWidth:compact?(divisor===1&&peak>=1000?47:38):65};
+}

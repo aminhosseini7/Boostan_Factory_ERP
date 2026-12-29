@@ -2,19 +2,35 @@
 .hourly-sales-heading h3{margin:0!important}
 .hourly-sales-modes{display:flex;gap:5px;flex-wrap:wrap}
 .hourly-sales-modes button{font-size:12px}
-.hourly-sales-total{margin:12px 0 5px;font-size:13px}
-.hourly-sales-scroll{width:100%;overflow-x:auto;direction:ltr;touch-action:pan-x pan-y}
-.hourly-sales-chart{min-width:760px;width:100%;color:inherit}
+.hourly-sales-summary{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:3px 10px;margin:10px 0 4px}
+.hourly-sales-total{margin:0;font-size:13px}
+.hourly-sales-unit{font-size:11px;color:var(--text-muted,#64748b)}
+.hourly-sales-chart{min-width:0;width:100%;height:260px;color:inherit;direction:ltr;touch-action:pan-y}
 .hourly-sales-legend{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 17px;list-style:none;padding:0;margin:3px 0 8px;font-size:12px}
 .hourly-sales-legend li,.hourly-tooltip-line span{display:flex;align-items:center;gap:6px}
 .hourly-sales-legend i,.hourly-tooltip-line i{display:inline-block;width:11px;height:11px;border-radius:2px;flex:none}
-.hourly-tooltip{min-width:190px;max-width:320px;border:1px solid #cbd5e1;border-radius:9px;padding:10px;background:#fff;color:#172033;box-shadow:0 4px 15px #0f172a20;font-size:12px}
-.hourly-tooltip-line,.hourly-tooltip-total{display:flex;align-items:center;justify-content:space-between;gap:15px;padding-top:5px}
+.hourly-tooltip{min-width:0;width:max-content;max-width:min(260px,calc(100vw - 64px));border:1px solid #cbd5e1;border-radius:9px;padding:10px;background:#fff;color:#172033;box-shadow:0 4px 15px #0f172a20;font-size:12px}
+.hourly-tooltip-line,.hourly-tooltip-total{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px;flex-wrap:wrap}
 .hourly-tooltip-total{margin-top:6px;border-top:1px solid #cbd5e1}
 .hourly-sales-table{margin-top:10px;font-size:13px}
-.hourly-sales-table summary{cursor:pointer;margin-bottom:6px}
+.hourly-sales-table summary{cursor:pointer;margin-bottom:3px}
+.hourly-sales-help{font-size:12px;margin-top:3px}
+.hourly-sales-help p{margin-bottom:4px}
 .hourly-chart-error{margin-block:14px;font-size:13px}
 :root[data-theme="dark"] .hourly-tooltip{background:#1e293b;color:#f1f5f9;border-color:#475569}
 :root[data-theme="dark"] .hourly-tooltip-total{border-color:#475569}
-:root[data-theme="dark"] .hourly-sales-panel .dashboard-chart-note{color:#a4b3c9}
-@media(max-width:580px){.hourly-sales-heading{align-items:flex-start}.hourly-sales-modes{width:100%}.hourly-sales-modes button{flex:1 1 auto}}
+:root[data-theme="dark"] .hourly-sales-panel .dashboard-chart-note,:root[data-theme="dark"] .hourly-sales-unit{color:#a4b3c9}
+@media(max-width:650px){
+  .panel.hourly-sales-panel{padding:12px;min-width:0}
+  .hourly-sales-heading{align-items:flex-start;gap:8px}
+  .hourly-sales-heading h3{font-size:16px;line-height:1.5}
+  .hourly-sales-modes{width:100%;gap:4px}
+  .hourly-sales-modes button{flex:1 1 auto;min-width:0;font-size:11px;padding:6px 7px}
+  .hourly-sales-chart{height:195px}
+  .hourly-sales-legend{gap:5px 10px;margin:3px 0 5px;font-size:11px}
+  .hourly-sales-legend i{width:9px;height:9px}
+  .hourly-sales-summary{margin:8px 0 3px}
+  .hourly-sales-total{font-size:12px}
+  .hourly-sales-table{margin-top:7px}
+  .hourly-sales-help{margin-top:4px}
+}
