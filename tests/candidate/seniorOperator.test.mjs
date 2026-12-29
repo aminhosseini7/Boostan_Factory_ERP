@@ -65,7 +65,7 @@ test('existing customer list exposes only hasDebt and alphabetic order, not debt
 test('senior and operator cannot access manager financial routes, inbox or stock writes',async()=>{
   const denied=[
     ['GET','/customers/'+customer+'/statement'],['PATCH','/customers/'+customer+'/sales/'+request+'/manual-mark',{marked:true}],
-    ['GET','/payments'],['POST','/payments',proposal],['GET','/messages'],['GET','/messages/unread-count'],['POST','/messages/read',{ids:[request]}],
+    ['GET','/payments'],['POST','/payments',proposal],['GET','/messages'],['GET','/messages/unread-count'],['POST','/messages/read',{ids:[request]}],['POST','/messages/acknowledge',{id:request}],
     ['POST','/messages/collections/'+request+'/decision',{decision:'APPROVED'}],['GET','/users'],['PATCH','/users/'+customer+'/role',{role:'MANAGER'}],
     ['POST','/inventory/set-actual',{}],['POST','/inventory/adjustments',{}],['GET','/inventory/stocktake-context?productId='+product],
     ['GET','/inventory/low-stock'],['POST','/materials/set-actual',{}],
@@ -141,7 +141,7 @@ test('frontend authorization, forms, read-only view and independent message ackn
   assert.match(app,/path="messages" element=\{<ProtectedRoute role="MANAGER"/);assert.match(app,/path="senior-collections" element=\{<ProtectedRoute role="SENIOR_OPERATOR"><SeniorCollections/);assert.doesNotMatch(op,/SeniorCollectionForm|EmployeeRequests|برنامه کاری من/);
   assert.match(inv,/(?:isManager\|\|isSeniorOperator)\)&&<InventoryEstimator/);assert.match(inv,/isManager&&<div className="grid2"><StocktakeForm/);
   assert.match(inv,/canReadMovement&&<div className="grid2"><div className="panel"><h3>گردش سبد/);assert.match(layout,/\{isManager&&<NavLink className="message-link"/);
-  assert.doesNotMatch(form,/\.balance|\/customers\/|\/payments/);assert.match(inbox,/api\.post\('\/messages\/read',\{ids\}\)/);
+  assert.doesNotMatch(form,/\.balance|\/customers\/|\/payments/);assert.doesNotMatch(inbox,/api\.post\('\/messages\/read'/);assert.match(inbox,/api\.post\('\/messages\/acknowledge',\{id:x\.id\}\)/);
   assert.match(read('frontend/src/services/api.js'),/protectedCreates=new Set\(\[[^\]]*'\/collections\/submit'/);
 });
 
@@ -170,5 +170,15 @@ test('operator menu order, independent protected pages and compact inbox reveal'
  assert.match(req,/api\.get\('\/workforce\/mine'\)/);assert.match(col,/<SeniorCollectionForm\/>/);
  assert.match(inbox,/useState\(null\);\n  const seq/);assert.match(inbox,/aria-expanded=\{expanded\}/);assert.match(inbox,/setExpandedId\(id=>id===x\.id\?null:x\.id\)/);
  assert.ok(inbox.indexOf('{expanded&&<div')<inbox.indexOf('x.note&&'));
- assert.match(inbox,/api\.post\('\/messages\/read',\{ids\}\)/);
+ assert.doesNotMatch(inbox,/api\.post\('\/messages\/read'/);assert.match(inbox,/api\.post\('\/messages\/acknowledge',\{id:x\.id\}\)/);
+});
+
+test('explicit acknowledgement uses only the active manager and single valid message ID',async()=>{
+  const e=setup('MANAGER',{results:{boostan_acknowledge_message:2}});
+  assert.equal((await e.send('POST','/messages/acknowledge',{id:'invalid'})).status,400);
+  assert.deepEqual(e.calls,[]);
+  const r=await e.send('POST','/messages/acknowledge',{id:request,actor:customer,ids:[product]});
+  assert.equal(r.status,200);assert.deepEqual(await r.json(),{unreadCount:2});
+  assert.equal(e.calls.length,1);assert.equal(e.calls[0].name,'boostan_acknowledge_message');
+  assert.equal(e.calls[0].args.p_actor,actor);assert.equal(e.calls[0].args.p_id,request);
 });

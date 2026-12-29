@@ -29,7 +29,7 @@ export default function Layout(){
     <div className="userbox"><div>{user?.fullName||user?.username}</div><small>{roleLabels[user?.role]||user?.role}</small><button className="ghost" onClick={()=>{logout();nav('/login')}}>خروج</button></div>
     </aside><main className="main">
       <div className="app-top-actions">
-        {isManager&&<NavLink className="message-link" to="/messages" aria-label={`پیام‌ها، ${unread==null?'تعداد نامشخص':unread} خوانده‌نشده`}><span aria-hidden="true">🔔</span> پیام‌ها <span className={unread>0?'unread-pill has-unread':'unread-pill'}>{unread==null?'—':unread.toLocaleString('fa-IR')}</span></NavLink>}
+        {isManager&&<NavLink className="message-link" to="/messages" aria-label={`پیام‌ها، ${unread==null?'تعداد نامشخص':unread} نیازمند بررسی`}><span aria-hidden="true">🔔</span> پیام‌ها <span className={unread>0?'unread-pill has-unread':'unread-pill'}>{unread==null?'—':unread.toLocaleString('fa-IR')}</span></NavLink>}
         <button type="button" className="ghost theme-toggle" title={dark?'نمایش روشن':'نمایش تاریک'} aria-label={dark?'نمایش روشن':'نمایش تاریک'} onClick={()=>setDark(v=>!v)}>{dark?'☀':'☾'}</button>
       </div>
       <Outlet/>

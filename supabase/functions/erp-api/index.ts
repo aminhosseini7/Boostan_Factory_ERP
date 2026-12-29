@@ -561,6 +561,12 @@ async function managerMessages(req:Request,path:string,method:string,user:AppUse
     const {data,error}=await db.rpc('boostan_manager_messages',{p_actor:user.id,p_pending:url.searchParams.get('pending')==='1',p_before_at:at,p_before_id:id})
     if(error)throw error;return json(data||[])
   }
+  if(method==='POST'&&path==='/messages/acknowledge'){
+    const b=await body(req)
+    if(!validUuid(b.id))return fail('شناسه پیام معتبر نیست')
+    const {data,error}=await db.rpc('boostan_acknowledge_message',{p_actor:user.id,p_id:b.id})
+    if(error)throw error;return json({unreadCount:n(data)})
+  }
   if(method==='POST'&&path==='/messages/read'){
     const b=await body(req)
     if(!Array.isArray(b.ids)||b.ids.length>50||!b.ids.every(validUuid))return fail('فهرست پیام معتبر نیست')

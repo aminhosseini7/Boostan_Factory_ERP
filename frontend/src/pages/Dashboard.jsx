@@ -4,7 +4,9 @@ import {LineChart,Line,CartesianGrid,XAxis,YAxis,Tooltip,ResponsiveContainer} fr
 import api from '../services/api';
 import {Page,Card,ErrorBox} from '../components/Ui';
 import {formatJalaliDateTime,gregorianKeyToJalali,todayJalali,jalaliToGregorianDate} from '../utils/jalali';
-import JalaliDateInput,{validateJalaliRange} from '../components/JalaliDateInput';
+import {validateJalaliRange} from '../components/JalaliDateInput';
+import DashboardDateFilter from '../components/DashboardDateFilter';
+import {resolveDashboardDateFilter} from '../utils/dashboardDateFilter';
 import {formatToman,formatNumber,activityLabel} from '../utils/fa';
 
 const n=v=>formatNumber(v);
@@ -22,6 +24,8 @@ export default function Dashboard(){
   const [from,setFrom]=useState(todayJalali());
   const [to,setTo]=useState(todayJalali());
   const [period,setPeriod]=useState('امروز');
+  const [dateMode,setDateMode]=useState('period');
+  const [dateParts,setDateParts]=useState({year:'',month:'',day:''});
   const [activeRange,setActiveRange]=useState(null);
   const [d,setD]=useState(null);
   const [error,setError]=useState(null);
@@ -87,7 +91,20 @@ export default function Dashboard(){
     setFrom(start);
     setTo(end);
     setPeriod(preset);
+    const [year,month,day]=start.split('/').map(Number);
+    setDateMode(preset==='هفته جاری'?'range':'period');
+    setDateParts({year:String(year),month:preset==='سال جاری'?'':String(month),day:preset==='سال جاری'||preset==='ماه جاری'||preset==='هفته جاری'?'':String(day)});
     load(start,end,preset);
+  }
+
+  function applyDateFilter(){
+    setPeriod('دلخواه');
+    if(dateMode==='range'){load(from,to,'بازه انتخابی');return;}
+    try{
+      const selected=resolveDashboardDateFilter(dateParts);
+      setFrom(selected.from);setTo(selected.to);
+      load(selected.from,selected.to,selected.label);
+    }catch(e){setError(e);}
   }
 
   const productionSeries=useMemo(()=>(d?.productionSeries||[]).map(x=>({...x,label:gregorianKeyToJalali(x.date)})),[d]);
@@ -108,6 +125,12 @@ export default function Dashboard(){
       .boostan-dashboard .dashboard-dates{display:flex;align-items:flex-end;flex-wrap:wrap;gap:10px;margin-top:12px}
       .boostan-dashboard .dashboard-dates .jalali-date-field{flex:1 1 220px;min-width:0}
       .boostan-dashboard .dashboard-dates>button{min-height:40px}
+      .boostan-dashboard .dashboard-flexible-dates>label{display:flex;flex-direction:column;gap:5px;margin:0;flex:1 1 140px;min-width:0}
+      .boostan-dashboard .dashboard-flexible-dates>label.dashboard-date-year{flex:1.5 1 235px}
+      .boostan-dashboard .dashboard-flexible-dates>label.dashboard-date-day{flex:.7 1 100px}
+      .boostan-dashboard .dashboard-flexible-dates select{width:100%;min-width:0}
+      .boostan-dashboard .dashboard-flexible-dates>button{flex:none}
+      @media(max-width:580px){.boostan-dashboard .dashboard-flexible-dates>button{width:100%}}
       .boostan-dashboard .dashboard-active-period{margin:12px 0 0;font-size:13px;color:var(--text-muted,#64748b)}
       .boostan-dashboard .dashboard-help{margin-top:9px;font-size:13px}
       .boostan-dashboard .dashboard-help summary{cursor:pointer}
@@ -142,11 +165,10 @@ export default function Dashboard(){
             {periodPresets.map(x=><button type="button" key={x} className={period===x?'':'ghost'} onClick={()=>setPreset(x)} disabled={busy} aria-pressed={period===x}>{x}</button>)}
           </div>
         </div>
-        <div className="dashboard-dates">
-          <JalaliDateInput label="از تاریخ" value={from} onChange={v=>{setFrom(v);setPeriod('دلخواه');}}/>
-          <JalaliDateInput label="تا تاریخ" value={to} onChange={v=>{setTo(v);setPeriod('دلخواه');}}/>
-          <button type="button" onClick={()=>load(from,to,'بازه انتخابی')} disabled={busy}>{busy?'در حال بارگذاری…':'اعمال بازه'}</button>
-        </div>
+        <DashboardDateFilter mode={dateMode} onMode={v=>{setDateMode(v);setPeriod('دلخواه');}}
+          parts={dateParts} onParts={v=>{setDateParts(v);setPeriod('دلخواه');}}
+          from={from} to={to} onFrom={v=>{setFrom(v);setPeriod('دلخواه');}} onTo={v=>{setTo(v);setPeriod('دلخواه');}}
+          onApply={applyDateFilter} busy={busy}/>
         {activeRange&&<p className="dashboard-active-period">آمار نمایش‌داده‌شده: {periodLabel} (از {activeRange.from} تا {activeRange.to})</p>}
         <details className="dashboard-help"><summary>راهنمای شاخص‌ها و نحوه محاسبه بازه</summary><p className="hint">موجودی انبار و بدهی مشتریان، مانده در پایان روز آخر بازه هستند؛ فروش، تولید و جریان نقدی فقط مربوط به خود بازه‌اند. ارزش موجودی با قیمت فروش نمایش داده شده و بهای تمام‌شده آن نیست. سود و زیان عملیاتی، سهم روزانه سربار ماه را متناسب با روزهای بازه کسر می‌کند: هزینه‌های NORMAL همان ماه به‌علاوه سهم HEAVY سرشکن‌شده با رشد ۴٪ ماهانه. پرداخت نقدی کامل هزینه‌ها مستقل از این تخصیص در جریان نقدی دیده می‌شود.</p></details>
       </div>

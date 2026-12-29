@@ -1,0 +1,19 @@
+/* Explicitly acknowledged manager inbox: readable previews, compact details. */
+.manager-message-list .message-row-toggle{min-height:44px;padding:6px 12px;gap:8px}
+.manager-message-list .message-row-main{display:flex;flex-direction:column;align-items:stretch;gap:2px;overflow:hidden}
+.message-row-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 9px;min-width:0}
+.message-row-preview{font-size:12px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:inherit;opacity:.8}
+.manager-message-list .message-status{padding:2px 6px;font-size:11px}
+.message-status.read{background:#e2e8f0;color:#475569}
+.message-needs-action{border-inline-start:3px solid #d97706}
+.manager-message-list .message-row-body{padding:3px 12px 10px}
+.manager-message-list .message-details{gap:4px 10px;padding-block:7px;font-size:13px}
+.manager-message-list .message-note{padding:6px 9px;margin:6px 0;font-size:13px}
+.manager-message-list .message-decision{gap:6px;padding-top:8px}
+.manager-message-list .message-decision textarea{min-height:44px}
+.manager-message-list .message-row-body p{margin:5px 0}
+.message-ack{display:flex;justify-content:flex-start;margin-top:8px}
+.message-invoice-wrap{overflow-x:auto}
+.message-invoice{width:100%;font-size:12px}
+.message-invoice th,.message-invoice td{padding:5px 7px;white-space:nowrap}
+@media(max-width:650px){.manager-message-list .message-row-toggle{padding:6px 8px;gap:5px}.message-row-heading{gap:2px}.manager-message-list .message-row-body{padding:3px 8px 8px}}
